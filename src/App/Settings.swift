@@ -1,4 +1,6 @@
 import AppKit
+import Combine
+import Interaction
 import SwiftUI
 
 @MainActor
@@ -80,17 +82,19 @@ extension Controller {
     func refreshStatusMenu() {
         guard item != nil else { return }
         statusMenu?.orderOut(nil)
-        statusMenu = StatusMenu(commands:[
-            .init(title:ShortcutAction.hints.title,shortcut:hintShortcut) { [weak self] in self?.toggleHints() },
-            .init(title:ShortcutAction.grid.title,shortcut:shortcut) { [weak self] in self?.toggle() },
-            .init(title:ShortcutAction.scroll.title,shortcut:shortcuts.label(.scroll)) { [weak self] in self?.toggleScroll() },
+        let commands = InteractionMode.allCases.map { action in
+            StatusMenu.Command(title:action.title,shortcut:shortcuts.label(action)) { [weak self] in
+                self?.perform(action)
+            }
+        }
+        statusMenu = StatusMenu(commands:commands + [
             .init(title:"설정…",shortcut:"⌘,") { [weak self] in self?.showSettings() },
             .init(title:"yodaka 종료",shortcut:"⌘Q") { NSApp.terminate(nil) }
         ])
     }
 
     @objc func toggleStatusMenu(_ sender: NSStatusBarButton) {
-        if panel.isVisible { panel.orderOut(nil) }
+        interaction.dismiss()
         statusMenu?.toggle(from:sender)
     }
 
@@ -101,7 +105,7 @@ extension Controller {
 
     @objc func showSettings() {
         statusMenu?.orderOut(nil)
-        if panel.isVisible { panel.orderOut(nil) }
+        interaction.dismiss()
         if settingsWindow == nil {
             let view = SettingsView(icons:icons,shortcuts:shortcuts,openAccessibility:{ [weak self] in self?.permission() })
             let host = NSHostingController(rootView:view)

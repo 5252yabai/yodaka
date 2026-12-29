@@ -1,4 +1,7 @@
+@testable import Targeting
+@testable import Interaction
 import AppKit
+@testable import WindowAccess
 
 // Synthetic AX handles are used only as opaque identities. No AX queries,
 // event posting, NSApplication, panel or screen capture are needed here.
@@ -9,8 +12,8 @@ private struct Fixture {
     let buttons = (0..<138).map { AXUIElementCreateApplication(pid_t(700010+$0)) }
     var splitTools = false
 
-    var scope: HintScope {
-        HintScope(pid:700000,screen:CGRect(x:-1200,y:100,width:1200,height:800),window:root)
+    var scope: WindowScope {
+        WindowScope(pid:700000,screen:CGRect(x:-1200,y:100,width:1200,height:800),window:root)
     }
 
     func inspect(_ e: AXUIElement, _ area: AXUIElement?, _ tree: inout HintTree) -> Hint? {
@@ -44,10 +47,6 @@ private struct Fixture {
 
 @MainActor
 func checkScan() async {
-    checkShortcuts()
-    checkNativeControls()
-    checkScrolling()
-    checkTextLinks()
     let fixture = Fixture()
     let canvas = Canvas()
     canvas.grid = Grid(bounds:CGRect(origin:.zero,size:fixture.scope.screen.size))
@@ -58,7 +57,7 @@ func checkScan() async {
     var first: Duration?
     var updates = 0
     var previous = 0
-    let result = await Hint.collect(fixture.scope,inspect:fixture.inspect,probe:{ hint in
+    let result = await Hint.collect(fixture.scope,firstBatchSize:30,inspect:fixture.inspect,probe:{ hint in
         if hint.title == "Tool" { return .match }
         if began[hint.element] == nil { began[hint.element] = clock.now }
         else { precondition(began.count == 130, "Retried before checking the other controls") }
@@ -68,7 +67,7 @@ func checkScan() async {
         precondition(batch.count > previous)
         previous = batch.count
         updates += 1
-        canvas.present(batch,in:fixture.scope,preview:true)
+        canvas.present(batch,in:HintScope(fixture.scope),preview:true)
         if first == nil {
             first = elapsed
             precondition(batch.count < 130 && elapsed < .milliseconds(1200))
@@ -90,7 +89,7 @@ func checkScan() async {
     }
     let end = clock.now-start
     precondition(result?.count == 138 && began.count == 130 && updates >= 1)
-    canvas.present(result!,in:fixture.scope)
+    canvas.present(result!,in:HintScope(fixture.scope))
     precondition(canvas.prefix == "A")
     canvas.prefix = ""
     precondition(Set(canvas.choices.map { $0.0 }).count == 138)
@@ -105,14 +104,14 @@ func checkScan() async {
     var toolKeys = [Hint.Identity:String]()
     var samples = 0
     var seen = Set<AXUIElement>()
-    let mixed = await Hint.collect(split.scope,inspect:split.inspect,probe:{ hint in
+    let mixed = await Hint.collect(split.scope,firstBatchSize:30,inspect:split.inspect,probe:{ hint in
         if hint.title == "Tool" { return .match }
         if seen.insert(hint.element).inserted { return .miss }
         if samples == 1 && hint.element == split.buttons[0] { usleep(40_000) }
         return .match
     },isCurrent:{ true }) { batch in
         samples += 1
-        splitCanvas.present(batch,in:split.scope,preview:true)
+        splitCanvas.present(batch,in:HintScope(split.scope),preview:true)
         for (key,hint) in splitCanvas.choices where hint.title == "Tool" {
             if let old = toolKeys[hint.identity] { precondition(old == key) }
             toolKeys[hint.identity] = key
@@ -120,7 +119,7 @@ func checkScan() async {
         precondition(toolKeys.count == 8)
     }
     precondition(samples > 1 && mixed?.count == 138)
-    splitCanvas.present(mixed!,in:split.scope)
+    splitCanvas.present(mixed!,in:HintScope(split.scope))
     let tools = splitCanvas.choices.filter { $0.1.title == "Tool" }
     precondition(tools.count == 8 && tools.allSatisfy { toolKeys[$0.1.identity] == $0.0 })
     precondition(tools.contains { $0.1.center.x > 1000 && $0.1.center.y < 400 })
@@ -132,7 +131,7 @@ func checkScan() async {
     var last: AXUIElement?
     var tries = [AXUIElement:Int]()
     var order = [AXUIElement]()
-    let sticky = await Hint.collect(split.scope,inspect:split.inspect,probe:{ hint in
+    let sticky = await Hint.collect(split.scope,firstBatchSize:30,inspect:split.inspect,probe:{ hint in
         defer { last = hint.element }
         tries[hint.element,default:0] += 1
         if tries[hint.element] == 2 { order.append(hint.element) }
@@ -145,7 +144,7 @@ func checkScan() async {
     // retry throughput. Do not assume a slow scan just because many hits miss.
     var checked = 0
     var sizes = [Int]()
-    let slow = await Hint.collect(fixture.scope,inspect:fixture.inspect,probe:{ _ in
+    let slow = await Hint.collect(fixture.scope,firstBatchSize:30,inspect:fixture.inspect,probe:{ _ in
         checked += 1
         if checked == 5 { usleep(40_000) }
         if checked == 35 { usleep(1_210_000) }
@@ -157,7 +156,7 @@ func checkScan() async {
     print("Early small batch, delayed preview and consecutive web probes OK")
 
     var attempts = [AXUIElement:Int]()
-    let limited = await Hint.collect(fixture.scope,inspect:fixture.inspect,probe:{ hint in
+    let limited = await Hint.collect(fixture.scope,firstBatchSize:30,inspect:fixture.inspect,probe:{ hint in
         attempts[hint.element,default:0] += 1
         return hint.element == fixture.buttons[0] ? .miss : .child
     },isCurrent:{ true }) { _ in preconditionFailure("Published unverified control") }
@@ -166,14 +165,14 @@ func checkScan() async {
 
     var current = true
     var count = 0
-    let stale = await Hint.collect(fixture.scope,inspect:fixture.inspect,probe:{ _ in .match },
+    let stale = await Hint.collect(fixture.scope,firstBatchSize:30,inspect:fixture.inspect,probe:{ _ in .match },
                                    isCurrent:{ current }) { _ in
         count += 1
         current = false
     }
     precondition(stale == nil && count == 1)
     let stopped = Task {
-        await Hint.collect(fixture.scope,inspect:fixture.inspect,probe:{ _ in .match },isCurrent:{ true }) { _ in
+        await Hint.collect(fixture.scope,firstBatchSize:30,inspect:fixture.inspect,probe:{ _ in .match },isCurrent:{ true }) { _ in
             count += 1
             withUnsafeCurrentTask { $0?.cancel() }
         }
@@ -185,10 +184,6 @@ func checkScan() async {
     await checkVisibleWebGroups()
     checkLongPage()
     checkTabBarLookup()
-    checkBadges()
-    await checkRows()
-    checkHintLabels()
-    checkZoomPage()
 }
 
 @MainActor
@@ -212,7 +207,7 @@ private func checkWebPreview() async {
     }
     var probes = [AXUIElement:Int]()
     var previews = [[AXUIElement]]()
-    let result = await Hint.collect(fixture.scope,priority:priority,inspect:inspect,probe:{ hint in
+    let result = await Hint.collect(fixture.scope,firstBatchSize:30,priority:priority,inspect:inspect,probe:{ hint in
         let e = hint.element
         probes[e,default:0] += 1
         if e == covered || (e == late && probes[e]! <= 3) { return .miss }
@@ -226,7 +221,7 @@ private func checkWebPreview() async {
     precondition(previews.first == [web] && previews.dropFirst().first?.contains(menu) == true)
     let expected = Set(fixture.buttons + [menu]).subtracting([covered])
     precondition(result?.count == expected.count && Set(result!.map(\.element)) == expected)
-    let stale = await Hint.collect(fixture.scope,priority:priority,inspect:inspect,probe:{ _ in .match },
+    let stale = await Hint.collect(fixture.scope,firstBatchSize:30,priority:priority,inspect:inspect,probe:{ _ in .match },
                                    isCurrent:{ false }) { _ in preconditionFailure("Stale web preview") }
     precondition(stale == nil)
     print("Web preview, toolbar, covered control and full scan fallback OK")
@@ -238,7 +233,7 @@ private func checkVisibleWebGroups() async {
     let visible = Array(f.buttons[55...58])
     var visited = [AXUIElement]()
     var firstBatch: [AXUIElement]?
-    let result = await Hint.collect(f.scope, isolation:MainActor.shared, inspect:{ e, area, tree in
+    let result = await Hint.collect(f.scope,firstBatchSize:30, isolation:MainActor.shared, inspect:{ e, area, tree in
         if e == f.root {
             tree.prioritize([f.sidebar] + visible, in:e)
         }

@@ -1,0 +1,229 @@
+import AppKit
+import Keyboard
+import Scrolling
+import Targeting
+
+func quartzPoint(_ p: CGPoint, screen: NSScreen) -> CGPoint {
+    CGPoint(x:screen.frame.minX+p.x, y:NSScreen.screens[0].frame.maxY-screen.frame.maxY+p.y)
+}
+
+@MainActor
+func screenBounds(_ screen: NSScreen) -> CGRect {
+    CGRect(origin:quartzPoint(.zero,screen:screen),size:screen.frame.size)
+}
+
+extension InteractionSession {
+    func cancelSelection() {
+        selecting = false
+        scan?.cancel()
+        scan = nil
+        hintScope = nil
+        canvas.loading = false
+        canvas.hints = []
+    }
+
+    func clearSelection() {
+        scrolling?.stop()
+        scrolling = nil
+        canvas.scroll = nil
+        cancelSelection()
+        canvas.hintMode = false
+        resetHintInput()
+        resetZoom()
+    }
+    func show(_ screen: NSScreen, hints: Bool = false) {
+        clearSelection()
+        target = screen
+        panel.setFrame(screen.frame,display:false,animate:false)
+        canvas.grid = Grid(bounds:CGRect(origin:.zero,size:screen.frame.size))
+        canvas.hintMode = hints
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        panel.makeKeyAndOrderFront(nil)
+        let local = pid == getpid() && NSApp.mainWindow != nil
+        guard previewSelection == nil else { return }
+        guard let pid, pid != getpid() || local else {
+            if hints { fallback("클릭할 창을 먼저 선택하세요") }
+            return
+        }
+        if !local && !AXIsProcessTrusted() {
+            if hints { fallback("손쉬운 사용 권한을 허용하세요") }
+            return
+        }
+        let frame = screenBounds(screen)
+        canvas.loading = true
+        scan = Task { @MainActor [self] in
+            defer { if !Task.isCancelled { scan = nil } }
+            // A browser can settle on a snap point after the final wheel event.
+            if let lastScroll, ContinuousClock.now < lastScroll + .milliseconds(180) {
+                try? await ContinuousClock().sleep(until:lastScroll + .milliseconds(180))
+                guard !Task.isCancelled else { return }
+            }
+            await finder.search(pid:pid,screen:frame,mode:hints ? .hints : .grid,switchedAt:switchedAt) { [weak self] update in
+                guard let self, self.panel.isVisible else { return }
+                self.receive(update, hints:hints)
+            }
+        }
+    }
+
+    private func receive(_ update: TargetFinder.Update, hints: Bool) {
+        switch update {
+        case .changed:
+            dismiss()
+        case .unavailable:
+            canvas.loading = false
+            if canvas.hintMode { fallback("격자로 선택하세요") }
+        case .preview(let batch, let scope):
+            guard canvas.loading, canvas.hintMode, canvas.grid.history.isEmpty else { return }
+            hintScope = scope
+            canvas.present(batch,in:scope,preview:true)
+        case .ready(let batch, let scope, let notice):
+            canvas.loading = false
+            hintScope = scope
+            switch notice {
+            case .zoomUnsupported: canvas.notice = "확대된 본문은 macOS 14 이상에서 지원합니다"
+            case .captureRequired: canvas.notice = "확대된 본문은 yodaka 화면 기록 허용 필요"
+            case .zoomUnverified: canvas.notice = "확대 위치 확인 불가 · 격자 \(shortcut(.grid))"
+            case nil: break
+            }
+            if hints {
+                canvas.present(batch,in:scope)
+            } else {
+                canvas.hints = batch
+            }
+            if canvas.hintMode && canvas.choices.isEmpty {
+                fallback(canvas.notice.isEmpty ? "격자로 선택하세요" : canvas.notice)
+            }
+        }
+    }
+
+    func fallback(_ reason: String) {
+        scan?.cancel()
+        scan = nil
+        canvas.hints.removeAll { $0.isLink }
+        canvas.hintMode = false
+        resetHintInput()
+        canvas.notice = reason
+    }
+    func resetHintInput() {
+        canvas.prefix = ""
+        canvas.hover = false
+    }
+    func hintKey(_ event: NSEvent, screen: NSScreen) {
+        guard !selecting else { return }
+        // Never interpret a copy shortcut as an ordinary C label.
+        if event.keyCode == 8 && event.modifierFlags.contains(.command) { return }
+        switch event.keyCode {
+        case 29,82: // 0 or keypad 0. Recheck the current page if the pinch was missed.
+            guard let scope = hintScope, finder.recheckZoom(in:scope,hints:canvas.hints) else { return }
+            show(screen,hints:true)
+        case 44: return
+        case 49: canvas.hover.toggle()
+        default:
+            guard !canvas.hints.isEmpty, let key = KeyLayout.character(for:event.keyCode) else { return }
+            let typed = canvas.prefix + String(key)
+            let choices = canvas.choices
+            if let match = choices.first(where:{ $0.0 == typed }) {
+                let right = event.modifierFlags.contains(.shift)
+                finish(screen,moveOnly:canvas.hover,right:right,hint:match.1)
+            } else if choices.contains(where:{ $0.0.hasPrefix(typed) }) {
+                canvas.prefix = typed
+            } else {
+                NSSound.beep()
+            }
+        }
+    }
+    func key(_ event: NSEvent) {
+        guard let screen = target, !selecting || event.keyCode == 53 else { return }
+        // The slash key is outside the hint alphabet. Leave grid subdivision intact.
+        if event.keyCode == 44, canvas.hintMode || scrolling != nil,
+           event.modifierFlags.intersection([.control,.option,.command]).isEmpty {
+            guard !event.isARepeat, canvas.notice.isEmpty else { return }
+            scrolling?.stop()
+            canvas.toggleHelp()
+            return
+        }
+        if let scrolling { scrolling.handle(event); return }
+        let code = event.keyCode
+        if event.isARepeat && !(123...126).contains(code) { return }
+        if canvas.hintMode && code != 53 && code != 48 { hintKey(event,screen:screen); return }
+        if capture == nil { canvas.notice = "" }
+        let shift = event.modifierFlags.contains(.shift)
+        let step: CGFloat = shift ? 10 : 1
+        switch code {
+        case 53: panel.orderOut(nil)
+        case 48:
+            let screens = NSScreen.screens
+            if let i = screens.firstIndex(of:screen) { show(screens[(i+1)%screens.count],hints:canvas.hintMode) }
+        case 44 where !canvas.grid.history.isEmpty:
+            if canvas.loading || !canvas.choices.isEmpty {
+                resetZoom()
+                canvas.hintMode = true
+            } else {
+                canvas.notice = "이 영역에 대상이 없어요"
+            }
+        case 51: _ = canvas.grid.history.popLast()
+        case 123: canvas.grid.move(-step,0)
+        case 124: canvas.grid.move(step,0)
+        case 125: canvas.grid.move(0,step)
+        case 126: canvas.grid.move(0,-step)
+        case 29: zoom(screen)
+        case 46 where !canvas.grid.history.isEmpty: zoom(screen)
+        case 36,76,49:
+            finish(screen,moveOnly:code == 49,right:shift,double:event.modifierFlags.contains(.option),hint:canvas.snap)
+        default:
+            if canvas.grid.select(code), event.modifierFlags.contains(.control) { finish(screen) }
+        }
+    }
+    func finish(_ screen: NSScreen, moveOnly: Bool = false, right: Bool = false, double: Bool = false, hint: Hint? = nil) {
+        guard !selecting else { return }
+        let point = quartzPoint(hint?.center ?? canvas.grid.center,screen:screen)
+        finder.invalidate()
+        scan?.cancel()
+        canvas.loading = false
+        if let previewSelection {
+            dismiss()
+            previewSelection(point)
+            return
+        }
+        guard let hint else {
+            sendPointer(point,moveOnly:moveOnly,right:right,double:double)
+            return
+        }
+        guard let scope = hintScope else { return }
+        selecting = true
+        let action: HintScope.Action = moveOnly ? .move : right ? .rightClick : double ? .doubleClick : .click
+        scan = Task { @MainActor [self] in
+            let result = await scope.select(hint,action:action)
+            guard !Task.isCancelled else { return }
+            selecting = false
+            scan = nil
+            switch result {
+            case .handled: dismiss()
+            case .pointer: sendPointer(point,moveOnly:moveOnly,right:right,double:double)
+            case .changed:
+                canvas.hints = []
+                let reason = hint.isLink ? "링크가 변경됐습니다" : "대상이 변경되어 중단했습니다"
+                fallback("\(reason) · \(shortcut(.hints)) 다시 탐색")
+            case .failed:
+                canvas.hints = []
+                fallback(hint.isLink ? "링크를 열 수 없습니다" : "대상을 선택할 수 없습니다 · \(shortcut(.hints)) 다시 탐색")
+            }
+        }
+    }
+
+    private func sendPointer(_ point: CGPoint, moveOnly: Bool, right: Bool, double: Bool) {
+        dismiss()
+        if !moveOnly && !CGPreflightPostEventAccess() { requestPermission(); return }
+        CGWarpMouseCursorPosition(point)
+        if moveOnly { return }
+        let count = !right && double ? 2 : 1
+        for i in 1...count {
+            for type: CGEventType in [right ? .rightMouseDown : .leftMouseDown,right ? .rightMouseUp : .leftMouseUp] {
+                let click = CGEvent(mouseEventSource:nil,mouseType:type,mouseCursorPosition:point,mouseButton:right ? .right : .left)
+                click?.flags = []
+                click?.setIntegerValueField(.mouseEventClickState,value:Int64(i))
+                click?.post(tap:.cghidEventTap)
+            }
+        }
+    }
+}

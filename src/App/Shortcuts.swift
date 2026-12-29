@@ -1,8 +1,10 @@
 import AppKit
 import Carbon
+import Combine
+import Interaction
+import Keyboard
 
-enum ShortcutAction: String, CaseIterable {
-    case hints, grid, scroll
+extension InteractionMode {
     var title: String {
         switch self {
         case .hints: "클릭 대상 선택"
@@ -49,13 +51,14 @@ struct Shortcut: Hashable {
             24:"=",27:"-",30:"]",33:"[",39:"'",42:"\\",50:"`",49:"Space",36:"↩",48:"⇥",
             51:"⌫",117:"⌦",123:"←",124:"→",125:"↓",126:"↑",115:"↖",119:"↘",116:"⇞",121:"⇟"
         ]
-        for (code,key) in zip(codes.joined(),rows.joined()) { names[code] = String(key) }
         for (i,code) in functionKeys.enumerated() { names[code] = "F\(i+1)" }
         return names
     }()
 
+    private var keyName: String? { Self.names[code] ?? KeyLayout.character(for:code).map(String.init) }
+
     var validationError: String? {
-        guard Self.names[code] != nil else { return "지원하지 않는 키입니다. 다른 키를 누르세요." }
+        guard keyName != nil else { return "지원하지 않는 키입니다. 다른 키를 누르세요." }
         if flags == .command && [kVK_ANSI_Comma,kVK_ANSI_Q,kVK_ANSI_W,kVK_ANSI_H,kVK_ANSI_M].contains(Int(code)) {
             return "\(label)은 앱 메뉴에서 사용 중입니다. 다른 키를 누르세요."
         }
@@ -71,7 +74,7 @@ struct Shortcut: Hashable {
         if flags.contains(.option) { text += "⌥" }
         if flags.contains(.shift) { text += "⇧" }
         if flags.contains(.command) { text += "⌘" }
-        return text + (Self.names[code] ?? "?")
+        return text + (keyName ?? "?")
     }
 
     static func register(_ key: Shortcut) -> (() -> Void)? {
@@ -91,13 +94,13 @@ struct Shortcut: Hashable {
 @MainActor
 final class Shortcuts: ObservableObject {
     typealias Register = (Shortcut) -> (() -> Void)?
-    private static let standard = Dictionary(uniqueKeysWithValues:ShortcutAction.allCases.map { ($0,$0.standard) })
+    private static let standard = Dictionary(uniqueKeysWithValues:InteractionMode.allCases.map { ($0,$0.standard) })
     private let defaults: UserDefaults
     private let storageKey = "globalShortcuts"
     private var register: Register?
     private var releases: [Shortcut:() -> Void] = [:]
     @Published private var bindings = standard
-    @Published private(set) var recording: ShortcutAction?
+    @Published private(set) var recording: InteractionMode?
     @Published private(set) var error: String?
     var onChange: (() -> Void)?
 
@@ -105,7 +108,7 @@ final class Shortcuts: ObservableObject {
         self.defaults = defaults
         guard let saved = defaults.dictionary(forKey:storageKey) else { return }
         var loaded = Self.standard
-        for action in [ShortcutAction.hints,.grid] {
+        for action in [InteractionMode.hints,.grid] {
             guard let id = saved[action.rawValue] as? UInt32, let key = Shortcut(saved:id) else { return }
             loaded[action] = key
         }
@@ -124,7 +127,7 @@ final class Shortcuts: ObservableObject {
         reportUnavailable()
     }
 
-    subscript(_ action: ShortcutAction) -> Shortcut? { bindings[action] }
+    subscript(_ action: InteractionMode) -> Shortcut? { bindings[action] }
 
     func disableScroll() {
         var next = bindings
@@ -132,7 +135,7 @@ final class Shortcuts: ObservableObject {
         apply(next,actions:[])
     }
 
-    func label(_ action: ShortcutAction) -> String {
+    func label(_ action: InteractionMode) -> String {
         guard let key = bindings[action] else { return "미지정" }
         return register != nil && releases[key] == nil ? "등록 실패" : key.label
     }
@@ -143,11 +146,11 @@ final class Shortcuts: ObservableObject {
             && releases[key] != nil
     }
 
-    func action(for id: UInt32) -> ShortcutAction? {
+    func action(for id: UInt32) -> InteractionMode? {
         bindings.first { $0.value.id == id && releases[$0.value] != nil }?.key
     }
 
-    func record(_ action: ShortcutAction?) {
+    func record(_ action: InteractionMode?) {
         recording = action
         error = nil
         if action == nil { reportUnavailable() }
@@ -171,10 +174,10 @@ final class Shortcuts: ObservableObject {
 
     func restore() {
         recording = nil
-        apply(Self.standard,actions:ShortcutAction.allCases)
+        apply(Self.standard,actions:InteractionMode.allCases)
     }
 
-    private func apply(_ next: [ShortcutAction:Shortcut], actions: [ShortcutAction]) {
+    private func apply(_ next: [InteractionMode:Shortcut], actions: [InteractionMode]) {
         guard let register else { error = "단축키를 등록할 수 없습니다."; return }
         // Reserve all new keys first so a failed reset leaves the old keys working.
         var acquired: [Shortcut:() -> Void] = [:]

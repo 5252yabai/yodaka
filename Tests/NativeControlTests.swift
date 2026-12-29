@@ -1,3 +1,4 @@
+@testable import Targeting
 import AppKit
 
 func checkNativeControls() {

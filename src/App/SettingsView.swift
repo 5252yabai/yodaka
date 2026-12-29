@@ -1,3 +1,4 @@
+import Interaction
 import SwiftUI
 
 struct SettingsView: View {
@@ -91,7 +92,7 @@ struct SettingsView: View {
         .padding(.horizontal,12).frame(height:44)
     }
 
-    private func shortcut(_ action: ShortcutAction, symbol: String) -> some View {
+    private func shortcut(_ action: InteractionMode, symbol: String) -> some View {
         let recording = shortcuts.recording == action
         return HStack(spacing:10) {
             Image(systemName:symbol).frame(width:20).foregroundStyle(.secondary)

@@ -16,4 +16,4 @@ Dock에서 yodaka를 클릭하거나 메뉴 막대의 새 아이콘에서 **설�
 
 **macOS 13 이상** · 소스에서 빌드 · 손쉬운 사용 권한 필요
 
-[설치와 권한](docs/install.md) · [사용법과 단축키](docs/usage.md) · [개발과 테스트](docs/development.md) · [릴리스 방법](docs/releases.md) · [버전별 커밋](https://github.com/5252yabai/yodaka/releases)
+[설치와 권한](docs/install.md) · [사용법과 단축키](docs/usage.md) · [개발과 테스트](docs/development.md) · [모듈 구조](docs/architecture.md) · [릴리스 방법](docs/releases.md) · [버전별 커밋](https://github.com/5252yabai/yodaka/releases)

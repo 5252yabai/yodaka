@@ -1,3 +1,4 @@
+@testable import Interaction
 import AppKit
 
 @MainActor

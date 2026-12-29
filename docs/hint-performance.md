@@ -183,7 +183,7 @@ WKWebView 대상 138개를 같은 창에서 15회씩 비교했다. 명시적인 
 [startup]: https://github.com/5252yabai/yodaka/blob/v1.2.0/src/Accessibility/Hints.swift#L347-L378
 [cache]: https://github.com/5252yabai/yodaka/blob/v1.2.0/src/Accessibility/HintCache.swift#L96-L155
 [watch]: https://github.com/5252yabai/yodaka/blob/v1.2.0/src/Accessibility/HintCache.swift#L158-L175
-[labels]: ../src/Overlay/HintLabels.swift
+[labels]: ../src/Interaction/HintLabels.swift
 [tests]: ../Tests/ScanTests.swift
 [rows]: https://github.com/5252yabai/yodaka/blob/v1.2.0/Tests/RowTests.swift#L66-L129
 [limit]: https://github.com/5252yabai/yodaka/blob/v1.2.0/src/Accessibility/Hints.swift#L39-L45

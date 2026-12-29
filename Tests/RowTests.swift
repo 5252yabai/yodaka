@@ -1,4 +1,7 @@
+@testable import Targeting
+@testable import Interaction
 import AppKit
+@testable import WindowAccess
 
 private struct Outline {
     let root = AXUIElementCreateApplication(720000)
@@ -8,8 +11,8 @@ private struct Outline {
     let rows = (0..<31).map { AXUIElementCreateApplication(pid_t(721000+$0)) }
     let groups = (0..<31).map { AXUIElementCreateApplication(pid_t(722000+$0)) }
 
-    var scope: HintScope {
-        HintScope(pid:720000,screen:CGRect(x:0,y:0,width:900,height:800),window:root)
+    var scope: WindowScope {
+        WindowScope(pid:720000,screen:CGRect(x:0,y:0,width:900,height:800),window:root)
     }
 
     func inspect(_ e: AXUIElement, _ area: AXUIElement?, _ tree: inout HintTree) -> Hint? {
@@ -71,7 +74,7 @@ func checkRows() async {
         var first: Duration?
         var last: AXUIElement?
         var attempts = [AXUIElement:Int]()
-        let result = await Hint.collect(list.scope,inspect:list.inspect,probe:{ hint in
+        let result = await Hint.collect(list.scope,firstBatchSize:30,inspect:list.inspect,probe:{ hint in
             if !hint.isPressGroup { return .match }
             let e = hint.element
             let i = list.groups.firstIndex(of:e)!
@@ -102,7 +105,7 @@ func checkRows() async {
     let late = list.groups[10]
     var blockedChecks = 0
     var lateChecks = 0
-    let visible = await Hint.collect(list.scope,inspect:list.inspect,probe:{ hint in
+    let visible = await Hint.collect(list.scope,firstBatchSize:30,inspect:list.inspect,probe:{ hint in
         if hint.element == blocked {
             blockedChecks += 1
             return list.hit(hint,list.overlay)
@@ -118,7 +121,7 @@ func checkRows() async {
     precondition(blockedChecks == 6 && lateChecks == 5)
     precondition(visible?.count == 31 && Set(visible!.map(\.element)) == expected.subtracting([blocked]))
     let stopped = Task {
-        await Hint.collect(list.scope,inspect:list.inspect,probe:{ hint in
+        await Hint.collect(list.scope,firstBatchSize:30,inspect:list.inspect,probe:{ hint in
             hint.isPressGroup ? .miss : .match
         },isCurrent:{ true }) { batch in
             precondition(batch.map(\.element) == [list.menu])

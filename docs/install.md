@@ -13,7 +13,7 @@ flowchart LR
 
 [최신 소스(zip)](https://github.com/5252yabai/yodaka/archive/refs/heads/main.zip)를 받아 압축을 풉니다. [이전 릴리스](https://github.com/5252yabai/yodaka/releases)는 해당 버전의 설치 안내를 따르세요. 이름 변경 전 버전은 `KeyTile.app`으로 빌드됩니다.
 
-macOS 13 이상과 macOS 14 SDK 이상을 포함한 Xcode 개발 도구가 필요합니다. 터미널에서 소스 폴더로 이동해 서명 인증서를 확인합니다.
+앱은 macOS 13 이상에서 실행됩니다. 빌드에는 Swift 6 이상, macOS 14 이상 SDK와 호스트용 SwiftParser·SwiftSyntax가 포함된 Xcode 개발 도구가 필요합니다. 터미널에서 소스 폴더로 이동해 서명 인증서를 확인합니다.
 
 ```sh
 security find-identity -v -p codesigning

@@ -23,15 +23,16 @@ flowchart TD
 
 ## 코드 위치
 
-| 폴더 | 역할과 시작 파일 |
+[모듈 경계와 참조 규칙](architecture.md)에서 직접 의존성과 빌드 오류별 수정 방법을 확인합니다.
+
+| 위치 | 시작 파일 |
 | --- | --- |
-| [src/App](../src/App) | 앱 시작은 [main.swift](../src/App/main.swift), 단축키 저장과 등록은 [Shortcuts.swift](../src/App/Shortcuts.swift), 단축키 실행과 클릭 처리는 [Controller.swift](../src/App/Controller.swift), 메뉴와 아이콘 표시 설정은 [Settings.swift](../src/App/Settings.swift), 설정 창은 [SettingsView.swift](../src/App/SettingsView.swift), 전체 화면에서도 열리는 메뉴는 [StatusMenu.swift](../src/App/StatusMenu.swift) |
-| [src/Accessibility](../src/Accessibility) | 대상 판별과 실행 전 검증은 [Hints.swift](../src/Accessibility/Hints.swift), 트리 순회는 [HintScan.swift](../src/Accessibility/HintScan.swift), 사전 탐색과 캐시는 [HintCache.swift](../src/Accessibility/HintCache.swift), 웹 확대 보정은 [ZoomPage.swift](../src/Accessibility/ZoomPage.swift) |
-| [src/Overlay](../src/Overlay) | 패널과 라벨 그리기는 [Overlay.swift](../src/Overlay/Overlay.swift), 격자 분할은 [Grid.swift](../src/Overlay/Grid.swift), 키 배정은 [HintLabels.swift](../src/Overlay/HintLabels.swift), 배치는 [HintLayout.swift](../src/Overlay/HintLayout.swift), 하단 키 안내는 [ShortcutGuide.swift](../src/Overlay/ShortcutGuide.swift) |
-| [src/Checks](../src/Checks) | 빌드한 앱이 `--check`로 실행하는 [자체 검사](../src/Checks/ControllerChecks.swift) |
-| [Tests](../Tests) | 패널을 열지 않고 실행하는 탐색·목록 테스트 |
-| [Resources](../Resources) | [메뉴 막대 아이콘](../Resources/YodakaTemplate.svg)과 [앱 아이콘](../Resources/yodaka.icns) |
-| [scripts](../scripts) | 테스트와 릴리스 스크립트 |
+| [앱](../src/App) | [시작과 단축키 실행](../src/App/Controller.swift), [단축키 저장](../src/App/Shortcuts.swift), [메뉴와 설정](../src/App/Settings.swift) |
+| [화면과 입력](../src/Interaction) | [모드 전환](../src/Interaction/Interface.swift), [선택](../src/Interaction/Selection.swift), [패널](../src/Interaction/Overlay.swift), [라벨](../src/Interaction/HintLabels.swift) |
+| [클릭 대상](../src/Targeting) | [탐색과 선택 검증](../src/Targeting/TargetSearch.swift), [대상 판별](../src/Targeting/Hints.swift), [트리 순회](../src/Targeting/HintScan.swift), [캐시](../src/Targeting/HintCache.swift), [확대 보정](../src/Targeting/ZoomPage.swift) |
+| [스크롤](../src/Scrolling) | [세션](../src/Scrolling/Interface.swift), [영역 탐색](../src/Scrolling/ScrollTarget.swift), [이동](../src/Scrolling/Movement.swift) |
+| 공통 기능 | [창 조회](../src/WindowAccess/Interface.swift), [키 배치](../src/Keyboard/Interface.swift), [화면 갱신](../src/DisplayClock/Interface.swift) |
+| 개발 도구 | [테스트](../Tests), [빌드 플러그인](../Plugins/ModuleRules/Plugin.swift), [검증과 릴리스](../scripts) |
 
 앱 식별자와 버전은 [Info.plist](../Info.plist), README 로고는 [docs/media/yodaka.svg](media/yodaka.svg)에서 관리합니다.
 
@@ -54,7 +55,7 @@ flowchart TD
 - **확인 순서** · 각 목록의 앞뒤를 번갈아 읽고 다른 목록에도 차례를 줍니다. 위치가 일치하지 않는 웹 요소는 따로 모아 다른 대상을 먼저 확인합니다. 10ms 이상 지난 뒤 화면 네 영역을 순환하며 다시 확인합니다. 두 번째 조회도 불일치하면 같은 지점을 2ms, 4ms, 10ms 시점에 다시 확인합니다. 위치가 확인되면 남은 검사를 생략합니다. 확인되지 않은 대상은 표시하지 않습니다.
 - **중단** · 탐색 중 Esc, 선택, 스크롤, 화면·앱 전환으로 패널이 닫히면 진행 중인 작업을 취소합니다. 중간 결과를 보낼 때와 탐색을 끝낼 때 창과 문서, 창의 위치와 크기를 다시 확인합니다.
 - **목록** · Slack 채널처럼 행 바로 안에 누를 수 있는 그룹이 있으면 바깥 행의 라벨을 생략합니다. 행이나 그룹의 위치를 조회했을 때 목록 전체(AXOutline)만 보이면 확인된 메뉴부터 표시하고, 대기 중인 후보를 10ms 후와 그로부터 20ms 후에 다시 확인합니다. 그래도 확인되지 않은 그룹은 마지막 조회를 기준으로 2ms, 7ms, 20ms 시점에 같은 지점을 다시 확인합니다. 위치가 확인되면 바로 다음 대상으로 넘어갑니다. 그룹 자체나 그 안의 비대화형 요소가 확인돼야 그룹에 라벨을 붙입니다.
-- **스크롤** · [Scrolling.swift](../src/App/Scrolling.swift)는 단축키를 누른 후 새로운 방향 입력부터 받습니다. macOS 14 이상에서는 화면 갱신에 맞춘 CADisplayLink로, macOS 13에서는 60Hz 타이머로 한 걸음과 반 화면 이동을 나눠 보냅니다. 누르고 있으면 첫 걸음에서 연속 이동으로 이어집니다. 키를 떼면 연속 이동을 멈추고 반대 방향 입력이나 영역 전환 때 이전 이동을 취소합니다. 접근성 조회가 길어지면 최신 프레임만 사용합니다. [ScrollTarget.swift](../src/Accessibility/ScrollTarget.swift)는 활성 창의 포커스와 여러 화면 지점에서 접근성 요소를 조회해 후보를 구합니다. 매번 창, 입력 포커스, 지점 소속을 확인한 후 보조 키를 제거한 정밀 휠 입력을 보냅니다. 자체 입력은 표식으로 구분합니다. 마지막 입력 후 180ms 동안 사전 탐색을 건너뛰며 새 클릭 탐색은 이 시간이 지난 뒤 시작합니다.
+- **스크롤** · [Scrolling.swift](../src/Scrolling/Scrolling.swift)는 단축키를 누른 후 새로운 방향 입력부터 받습니다. macOS 14 이상에서는 화면 갱신에 맞춘 CADisplayLink로, macOS 13에서는 60Hz 타이머로 한 걸음과 반 화면 이동을 나눠 보냅니다. 누르고 있으면 첫 걸음에서 연속 이동으로 이어집니다. 키를 떼면 연속 이동을 멈추고 반대 방향 입력이나 영역 전환 때 이전 이동을 취소합니다. 접근성 조회가 길어지면 최신 프레임만 사용합니다. [ScrollTarget.swift](../src/Scrolling/ScrollTarget.swift)는 활성 창의 포커스와 여러 화면 지점에서 접근성 요소를 조회해 후보를 구합니다. 매번 창, 입력 포커스, 지점 소속을 확인한 후 보조 키를 제거한 정밀 휠 입력을 보냅니다. 자체 입력은 표식으로 구분합니다. 마지막 입력 후 180ms 동안 사전 탐색을 건너뛰며 새 클릭 탐색은 이 시간이 지난 뒤 시작합니다.
 - **스크롤 경계와 점프** · 바깥 영역으로 스크롤이 넘어갈 수 있는 중첩 영역에서만 스크롤 막대의 끝 값을 보고 입력을 멈춥니다. 경계에 닿거나 접근성 조회가 200ms 이상 걸리거나 지점 소속을 확인할 수 없으면 이동을 멈추고 다음 입력에서 다시 확인합니다. 창·문서·입력 포커스가 바뀐 것이 확인되면 모드를 닫습니다. `gg`와 `⇧G`는 웹에서 휠 이동량을 점차 늘립니다. 일반 창에서는 작은 휠 입력에 같은 방향으로 반응한 스크롤 막대의 값을 화면 갱신에 맞춰 처음이나 끝까지 바꿉니다. 이 방식이 통하지 않으면 휠을 짧게 나눠 보내고, 텍스트 영역의 글자 수가 달라졌을 때만 한 차례 더 보냅니다. 전체 휠 입력은 최대 1초로 제한합니다. 텍스트 내용은 읽지 않습니다.
 - **웹 접근성** · HTTPS를 처리하고 Chromium 리소스(`chrome_100_percent.pak`)가 있는 앱에서 클릭 대상 선택이나 스크롤을 열 때 `AXEnhancedUserInterface`를 확인합니다. 꺼져 있으면 활성화를 요청하고 값을 다시 읽습니다. 켜진 직후에는 본문이 있는 `AXWebArea`를 최대 2.6초 기다린 뒤 같은 창인지 확인하고 사전 탐색 결과를 비웁니다. 이 대기 시간은 사전 탐색 시간과 별개입니다.
 - **트랙패드 확대** · Chromium의 웹 영역이 상위 스크롤 영역보다 가로·세로 모두 같은 비율로 커지면 본문 후보를 따로 모읍니다. 사전 탐색과 격자는 화면을 읽지 않습니다. ⌃⌘E를 열 때만 yodaka를 제외한 본문 영역을 캡처하고 Vision으로 읽은 한글·영문과 접근성 텍스트를 대조합니다. 이미 배율이 적용된 접근성 좌표에서 이동량만 뺍니다.
@@ -67,10 +68,11 @@ flowchart TD
 
 ## 변경 검증
 
-패널을 띄우지 않고 [탐색 검사](../Tests/ScanTests.swift)를 실행하려면 저장소 루트에서 다음 명령을 사용합니다. 임시 폴더에서 별도로 컴파일하며 실제 앱 조회나 클릭, 화면 캡처를 하지 않습니다.
+패널을 띄우지 않고 [탐색 검사](../Tests/ScanTests.swift)를 실행하려면 저장소 루트에서 다음 명령을 사용합니다. SwiftPM이 테스트 타깃을 빌드합니다. 다른 앱을 클릭하거나 화면을 캡처하지 않습니다.
 
 ```sh
 ./scripts/test-scan.sh
+./scripts/test-modules.py
 ```
 
 ### Ghostty 터미널 링크
@@ -105,7 +107,7 @@ done
 ./build.sh
 ```
 
-빌드와 서명 뒤 `--check`가 격자 좌표와 경계, 확대 방향, 단축키 처리, 라벨 배치와 첫 글자 입력, 캐시 공유와 취소, 재시도 간격과 첫 표시 중 입력을 검사합니다. 이 경로는 실제 클릭을 보내지 않습니다.
+서명 전 [AppKit 테스트](../Tests/YodakaTests.swift)가 격자·라벨·설정 창, 스크롤 전환, 선택 직전 대상 변경을 검사합니다. 서명 뒤 앱의 `--check`가 메뉴 아이콘과 패널 표시를 확인합니다. 두 경로 모두 외부 앱에 클릭을 보내지 않습니다.
 
 | 수동 확인 | 통과 기준 |
 | --- | --- |

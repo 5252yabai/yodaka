@@ -14,7 +14,7 @@
 - **Slack**에서 스레드만 읽고 싶으면 표시된 테두리를 확인하고 `Tab`으로 스레드로 옮깁니다. 메시지 입력창을 클릭하거나 포커스를 바꾸지 않습니다.
 - **Ghostty**에서 분할 창을 구별하지 못하면 `⌃⌘G` → 원하는 칸 → `⌃⌘J`로 십자선 위치를 지정합니다. 클릭 없이 그 지점에 휠 입력을 보냅니다. 터미널 안에서 실행 중인 프로그램이 휠을 처리하는 방식은 그대로 따릅니다.
 
-선택 영역 안쪽에 얇은 테두리를 두르고, 화면 가장자리에는 [기존 단축키 안내](../src/Overlay/ShortcutGuide.swift)를 한 줄만 표시합니다. 예를 들어 **스크롤 2/3　↓ J　↑ K　Tab 영역 변경　Esc 닫기**로 표시합니다. 대상이 하나면 순번과 전환 안내를 숨깁니다. 직접 지정한 지점에는 십자선을 남깁니다. 영역을 고르는 목록이나 클릭 라벨을 먼저 띄우지 않습니다.
+선택 영역 안쪽에 얇은 테두리를 두르고, 화면 가장자리에는 [기존 단축키 안내](../src/Interaction/ShortcutGuide.swift)를 한 줄만 표시합니다. 예를 들어 **스크롤 2/3　↓ J　↑ K　Tab 영역 변경　Esc 닫기**로 표시합니다. 대상이 하나면 순번과 전환 안내를 숨깁니다. 직접 지정한 지점에는 십자선을 남깁니다. 영역을 고르는 목록이나 클릭 라벨을 먼저 띄우지 않습니다.
 
 **Slack에서 스레드 링크를 여는 예시**
 
@@ -114,7 +114,7 @@ macOS 27.2.1에서 별도 AppKit 창과 임시 프로필의 헤드리스 Chromiu
 ### 구현 전에 먼저 확인할 두 가지
 
 1. [포인터 위치에 따른 휠 전달](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/EventOverview/HandlingTouchEvents/HandlingTouchEvents.html)을 고려해, 각 전송 지점의 [최상위 접근성 요소](https://developer.apple.com/documentation/applicationservices/1462077-axuielementcopyelementatposition)가 선택한 창과 영역에 속하는지 확인합니다. 대화상자나 다른 창에 가리면 중단합니다. 포인터를 옮기지 않고 원하는 위치로 전달 가능한지 실제 앱별로 검증합니다.
-2. [오버레이](../src/Overlay/Overlay.swift)의 키 누름 처리에 키 해제와 포커스 상실 처리를 더해야 합니다. 현재 [컨트롤러](../src/App/Controller.swift)는 방향키 외 반복을 걸러 내며 전역 휠 입력을 화면 변경으로 처리합니다. 스크롤 모드에서는 문자 키 반복도 받아야 하고, 직접 보낸 휠이 모드를 닫는 일이 없어야 합니다.
+2. [오버레이](../src/Interaction/Overlay.swift)의 키 누름 처리에 키 해제와 포커스 상실 처리를 더해야 합니다. 현재 [컨트롤러](../src/App/Controller.swift)는 방향키 외 반복을 걸러 내며 전역 휠 입력을 화면 변경으로 처리합니다. 스크롤 모드에서는 문자 키 반복도 받아야 하고, 직접 보낸 휠이 모드를 닫는 일이 없어야 합니다.
 
 ## 구현 후 확인할 기준
 

@@ -1,4 +1,6 @@
+@testable import Scrolling
 import AppKit
+@testable import WindowAccess
 
 @MainActor
 func checkScrolling() {
@@ -73,7 +75,7 @@ func checkScrolling() {
     precondition(motion.tick(elapsed:0.01) == -240 && !motion.moving)
     motion.press(38,height:nil,animated:true,continuous:false)
     precondition(finish(60).reduce(0,+) == -60)
-    let scope = HintScope(pid:740000,screen:CGRect(x:-900,y:100,width:900,height:800),
+    let scope = WindowScope(pid:740000,screen:CGRect(x:-900,y:100,width:900,height:800),
                           window:AXUIElementCreateApplication(740000))
     func region(_ id: pid_t, _ x: Int, _ width: Int, _ height: Int) -> ScrollTarget {
         let frame = CGRect(x:x,y:120,width:width,height:height)
@@ -87,7 +89,7 @@ func checkScrolling() {
     let clipped = CGRect(x:main.frame.minX,y:main.frame.maxY,width:0,height:0)
     precondition(ScrollTarget.overflows(clipped,in:main.frame))
     precondition(!ScrollTarget.overflows(main.frame.insetBy(dx:5,dy:16),in:main.frame))
-    let session = ScrollSession()
+    let session = ScrollSession(activeScreen:{ nil },update:{ _ in })
     session.targets = ScrollTarget.ordered(panes,focusedPath:[editor.element!,left.element!])
     precondition(session.selected?.element == left.element)
     session.targets = ScrollTarget.ordered(panes,focusedPath:[editor.element!])

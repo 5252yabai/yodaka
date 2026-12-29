@@ -29,7 +29,7 @@ package struct Hint {
     }
 
     package var center: CGPoint { CGPoint(x:frame.midX,y:frame.midY) }
-    package var isLink: Bool { textLink != nil }
+    package var isTextTarget: Bool { textLink != nil }
 }
 
 /// A window identity for label continuity and validating the user's selection.

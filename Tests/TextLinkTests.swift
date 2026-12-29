@@ -6,7 +6,7 @@ func checkTextLinks() {
     let commit = "https://github.com/5252yabai/yodaka/commit/cfe7bbf"
     for phrase in ["cfe7bbf (\(commit))로 푸시했습니다.", "\(commit))to", "[\(commit)]에서", "‘\(commit)’으로"] {
         let parsed = TextLink.extract(phrase)
-        precondition(parsed.count == 1 && parsed[0].url.absoluteString == commit)
+        precondition(parsed.count == 1 && parsed[0].url?.absoluteString == commit)
         precondition((phrase as NSString).substring(with:parsed[0].range) == commit)
     }
     let nested = "https://example.org/문서_(A_(B))?tag=(예시)"
@@ -15,10 +15,10 @@ func checkTextLinks() {
     let address = "https://example.org/a_(b)?x=1&v=2#fragment"
     let text = "🔗 한글 (\(address)).\n\(address) <http://localhost:3000/test>."
     let matches = TextLink.extract(text,offset:34)
-    precondition(matches.map(\.url.absoluteString) == [address,address,"http://localhost:3000/test"])
+    precondition(matches.map({ $0.url?.absoluteString }) == [address,address,"http://localhost:3000/test"])
     for link in matches {
         let range = NSRange(location:link.range.location-34,length:link.range.length)
-        precondition((text as NSString).substring(with:range) == link.url.absoluteString)
+        precondition((text as NSString).substring(with:range) == link.url?.absoluteString)
     }
     precondition(TextLink.extract("file:///tmp/a javascript:foo ssh://localhost https://user:pass@example.org").isEmpty)
     precondition(TextLink.extract("plain text without links").isEmpty)
@@ -30,7 +30,7 @@ func checkTextLinks() {
     let history = "https://example.com/" + String(repeating:"a",count:66000) + "\n🐦 " + last
     let (tail,offset) = TextLinks.suffix(history)!
     let recent = TextLink.extract(tail,offset:offset)
-    precondition(recent.count == 1 && recent[0].url.absoluteString == last)
+    precondition(recent.count == 1 && recent[0].url?.absoluteString == last)
     precondition((history as NSString).substring(with:recent[0].range) == last)
     let screen = CGRect(x:-1400,y:24,width:1400,height:900)
     let clipped = CGRect(x:-1300,y:100,width:1100,height:600)

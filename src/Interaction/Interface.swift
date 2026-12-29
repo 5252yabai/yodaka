@@ -73,7 +73,7 @@ package final class InteractionSession {
         }
         finder.invalidate()
         if scrolling != nil { dismiss(); return }
-        guard panel.isVisible, canvas.loading || scan != nil || canvas.hints.contains(where:\.isLink) else { return }
+        guard panel.isVisible, canvas.loading || scan != nil || canvas.hints.contains(where:\.isTextTarget) else { return }
         if canvas.hintMode { dismiss(); return }
         cancelSelection()
     }

@@ -58,8 +58,8 @@ struct LinkPosition {
         let slash: Int
 
         init?(_ link: TextLink) {
-            let address = link.url.absoluteString
-            guard address.hasPrefix("https://") || address.hasPrefix("http://"),
+            guard let address = link.url?.absoluteString,
+                  address.hasPrefix("https://") || address.hasPrefix("http://"),
                   address.utf8.count == link.range.length else { return nil }
             self.link = link
             bytes = Array(address.utf8)

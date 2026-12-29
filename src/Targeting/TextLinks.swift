@@ -4,7 +4,12 @@ import WindowAccess
 // A range is relative to the original AX text, in UTF-16 units. Only keep the
 // links for this invocation, never the terminal contents or a cached AX result.
 struct TextLink: Equatable {
-    let url: URL
+    enum Target: Hashable {
+        case url(URL)
+        case terminal(pid_t, context: String)
+    }
+
+    let target: Target
     let range: NSRange
     var frame: CGRect?
     var signature: Int?
@@ -12,12 +17,32 @@ struct TextLink: Equatable {
 
     var isPreview: Bool { range.location == NSNotFound }
 
+    var url: URL? {
+        guard case let .url(address) = target else { return nil }
+        return address
+    }
+
     static func webURL(_ raw: String) -> URL? {
+        guard let url = terminalURL(raw), !url.isFileURL else { return nil }
+        return url
+    }
+
+    static func terminalURL(_ raw: String) -> URL? {
         guard raw.utf16.count <= 4096, !raw.contains("\\"), raw.rangeOfCharacter(from:.whitespacesAndNewlines.union(.controlCharacters)) == nil,
-              let url = URL(string:raw), let host = url.host, !host.isEmpty,
-              url.user == nil, url.password == nil,
+              let url = URL(string:raw), url.user == nil, url.password == nil else { return nil }
+        if url.isFileURL {
+            guard raw.hasPrefix("file:///"), url.path.count > 1, !url.path.hasPrefix("//") else { return nil }
+            return url
+        }
+        guard let host = url.host, !host.isEmpty,
               ["http","https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         return url
+    }
+
+    func select(_ action: HintScope.Action, open: (URL) -> Bool) -> HintScope.Result {
+        // Only web links leave the terminal. Codex handles files and tab controls.
+        guard action != .move, action != .rightClick, let url, !url.isFileURL else { return .pointer }
+        return open(url) ? .handled : .failed
     }
 
     private static let pattern = try! NSRegularExpression(
@@ -62,7 +87,7 @@ struct TextLink: Equatable {
             let space = cursor == source.length || UnicodeScalar(source.character(at:cursor)).map {
                 CharacterSet.whitespacesAndNewlines.contains($0)
             } == true
-            found.append(TextLink(url:url,range:NSRange(location:offset+match.range.location,length:length),
+            found.append(TextLink(target:.url(url),range:NSRange(location:offset+match.range.location,length:length),
                                   followedBySpace:space))
         }
         return Array(found.suffix(100))
@@ -159,7 +184,7 @@ struct TextLinks {
         items.compactMap { item in
             guard let frame = item.frame else { return nil }
             // Label history may outlive the overlay. Keep the URL out of it.
-            let identity = "url/\(item.url.hashValue)/\(item.range.location)/\(frame.minY)/\(frame.minX)"
+            let identity = "text/\(item.target.hashValue)/\(item.range.location)/\(frame.minY)/\(frame.minX)"
             return Hint(element:element,frame:frame,title:"",identifier:identity,textLink:item)
         }
     }
@@ -182,7 +207,7 @@ struct TextLinks {
                 guard !Task.isCancelled else { return nil }
                 guard !candidates.contains(where:{ $0.frame?.intersects(frame) == true }),
                       let url = await preview.url(at:frame) else { continue }
-                candidates.append(TextLink(url:url,range:NSRange(location:NSNotFound,length:0),frame:frame))
+                candidates.append(TextLink(target:.url(url),range:NSRange(location:NSNotFound,length:0),frame:frame))
             }
         }
         let positioned = candidates.compactMap { item -> TextLink? in
@@ -197,19 +222,25 @@ struct TextLinks {
 
     private static func readLinks(_ scope: WindowScope, isolation: isolated (any Actor)?) -> (TextLinks,CGRect?)? {
         guard !Task.isCancelled, let area = focusedArea(scope),
-              let frame = AX.bounds(area), frame.intersects(scope.screen),
-              let (text,offset) = read(area), !Task.isCancelled else { return nil }
-        let matches = TextLink.extract(text,offset:offset)
-        guard !matches.isEmpty || GhosttyPreview.supported(scope.pid) else { return nil }
+              let frame = AX.bounds(area), frame.intersects(scope.screen) else { return nil }
         var names: CFArray?
         let supported = AXUIElementCopyParameterizedAttributeNames(area,&names) == .success &&
             (names as? [String])?.contains(kAXBoundsForRangeParameterizedAttribute) == true
+        let terminal = supported ? RexLinks.capture(pid:scope.pid) : nil
+        guard !Task.isCancelled, let (text,offset) = read(area), !Task.isCancelled else { return nil }
+        var matches = TextLink.extract(text,offset:offset)
         let clip = frame.intersection(scope.screen)
         if !supported {
+            guard !matches.isEmpty || GhosttyPreview.supported(scope.pid) else { return nil }
             // A repeated address has one pattern, even if it appears in many rows.
-            var seen = Set<URL>()
-            let candidates = matches.reversed().filter { seen.insert($0.url).inserted }
+            var seen = Set<TextLink.Target>()
+            let candidates = matches.reversed().filter { seen.insert($0.target).inserted }
             return (TextLinks(element:area,items:candidates),clip)
+        }
+        if let terminal {
+            let targets = terminal.targets(in:text,offset:offset)
+            matches.removeAll { link in targets.contains { NSIntersectionRange($0.range,link.range).length > 0 } }
+            matches = Array((targets + matches).prefix(100))
         }
         let placed = resolve(matches,clip:clip,screen:scope.screen) { Hint.rangeBounds(area,$0) }
         return placed.isEmpty ? nil : (TextLinks(element:area,items:placed),nil)
@@ -224,9 +255,9 @@ struct TextLinks {
               let shot = await ZoomImage.capture(clip,in:scope),
               shot.signature(in:[region]) == signature else { return false }
         if link.isPreview {
-            guard var preview = GhosttyPreview(scope,area:element,clip:clip) else { return false }
-            return await preview.url(at:frame) == link.url
+            guard let url = link.url, var preview = GhosttyPreview(scope,area:element,clip:clip) else { return false }
+            return await preview.url(at:frame) == url
         }
-        return fresh.items.contains(where:{ $0.url == link.url && $0.range == link.range })
+        return fresh.items.contains(where:{ $0.target == link.target && $0.range == link.range })
     }
 }

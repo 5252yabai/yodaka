@@ -75,9 +75,9 @@ flowchart TD
 ./scripts/test-modules.py
 ```
 
-### Ghostty 터미널 링크
+### Rex와 Ghostty 터미널 링크
 
-Ghostty의 일반 셸과 Herdr 안에서 각각 실행합니다. 포인터를 창 안에 두고 ⌃⌘E를 누르면 같은 주소를 가리키는 두 제목에 각각 라벨이 붙고, 가운데 밑줄에는 붙지 않아야 합니다.
+Rex, Ghostty의 일반 셸, Herdr 안에서 각각 실행합니다. 포인터를 창 안에 두고 ⌃⌘E를 누르면 같은 주소를 가리키는 두 제목에 각각 라벨이 붙고, 가운데 밑줄에는 붙지 않아야 합니다.
 
 ```sh
 for title in 'Draft PR #123' 'Plain text' 'Draft PR #123'; do
@@ -85,6 +85,20 @@ for title in 'Draft PR #123' 'Plain text' 'Draft PR #123'; do
     printf '\033[4;94m%s\033[0m\033]8;;\033\\\n' "$title"
 done
 ```
+
+Rex는 [내장 CLI의 터미널 출력](../src/Targeting/RexLinks.swift)에서 OSC 8 주소를 읽고, 현재 보이는 전체 텍스트가 한 번만 일치할 때 `AXBoundsForRange`로 제목 좌표를 구합니다. 조회와 선택 시 각각 확인하며 출력을 저장하지 않습니다. CLI가 없거나 응답이 잘린 경우(최대 512 KiB)에도 일반 주소 탐색은 유지합니다. [회귀 테스트](../Tests/RexLinkTests.swift)는 한글·이모지 위치, 다른 탭의 출력, 중복 제목과 주소 변경을 확인합니다.
+
+Rex에서 Codex가 같은 파일명을 로컬 파일 링크(`file:///`)와 일반 코드로 표시할 때 링크에만 라벨이 붙는지 확인합니다. 파일 링크는 대상과 위치를 재확인한 뒤 터미널로 클릭을 보냅니다. yodaka가 직접 여는 주소는 HTTP와 HTTPS로 한정합니다.
+
+### Rex에서 Codex 탭 막대 확인
+
+Codex 0.180.0은 [탭 막대를 그릴 때](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/sidebar_tab_strip.rs#L53-L114) 클릭 영역을 계산하고 [마우스 입력 처리](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/app/sidebar_input.rs#L158-L229)에 사용합니다. 설치된 Codex App Server와 Rex CLI에는 이 영역 목록을 조회하는 API가 없습니다.
+
+[CodexTabStrip](../src/Targeting/CodexTabStrip.swift)은 첫 줄에서 탭 막대를 식별하고 탭 제목, 닫기 칸, 양끝의 이동 버튼과 도구 모음을 나눕니다. 도구 모음의 한 글자 기호마다 라벨을 하나 배정합니다. Rex의 전경 프로세스가 `codex`이고 터미널 출력과 접근성 텍스트가 일치할 때만 사용합니다. 선택 전 프로세스 ID, 탭 막대 내용, 문자 범위와 좌표를 다시 확인합니다. Codex가 막대 배치를 바꾸면 인식 규칙도 조정해야 합니다.
+
+1. 파일 두 개를 열고 `⌃⌘E`로 제목을 선택해 탭을 전환합니다. `×`로 선택한 탭만 닫히는지 확인합니다.
+2. `+`로 항목 선택 창을 엽니다. 맨 오른쪽 `›`로 사이드바를 숨긴 뒤 `‹`로 같은 창을 복원합니다.
+3. 터미널 폭을 줄입니다. 탭 목록의 `›`와 맨 오른쪽 `›`가 별도 라벨로 나타나고 각각 다음 탭 이동과 패널 숨기기를 수행하는지 확인합니다.
 
 ### 라벨 표시 시간
 

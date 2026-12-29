@@ -27,7 +27,7 @@ extension Controller {
         guard let links = await TextLinks.scan(scope), let link = links.items.first else {
             preconditionFailure("Missing text link")
         }
-        precondition(link.url.absoluteString == "https://example.org/link" && link.frame != nil)
+        precondition(link.url?.absoluteString == "https://example.org/link" && link.frame != nil)
         let valid = await links.contains(link,in:scope)
         precondition(valid)
         text.string = "한글 🐦 https://example.org/edit"

@@ -99,7 +99,7 @@ extension InteractionSession {
     func fallback(_ reason: String) {
         scan?.cancel()
         scan = nil
-        canvas.hints.removeAll { $0.isLink }
+        canvas.hints.removeAll { $0.isTextTarget }
         canvas.hintMode = false
         resetHintInput()
         canvas.notice = reason
@@ -202,11 +202,11 @@ extension InteractionSession {
             case .pointer: sendPointer(point,moveOnly:moveOnly,right:right,double:double)
             case .changed:
                 canvas.hints = []
-                let reason = hint.isLink ? "링크가 변경됐습니다" : "대상이 변경되어 중단했습니다"
+                let reason = hint.isTextTarget ? "화면 내용이 변경됐습니다" : "대상이 변경되어 중단했습니다"
                 fallback("\(reason) · \(shortcut(.hints)) 다시 탐색")
             case .failed:
                 canvas.hints = []
-                fallback(hint.isLink ? "링크를 열 수 없습니다" : "대상을 선택할 수 없습니다 · \(shortcut(.hints)) 다시 탐색")
+                fallback(hint.isTextTarget ? "링크를 열 수 없습니다" : "대상을 선택할 수 없습니다 · \(shortcut(.hints)) 다시 탐색")
             }
         }
     }

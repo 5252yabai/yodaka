@@ -79,8 +79,7 @@ extension Hint {
         if let link = textLink {
             let source = TextLinks(element:element,items:[link])
             guard await source.contains(link,in:scope), !Task.isCancelled, scope.isCurrent() else { return .changed }
-            if action == .move || action == .rightClick { return .pointer }
-            return NSWorkspace.shared.open(link.url) ? .handled : .failed
+            return link.select(action) { NSWorkspace.shared.open($0) }
         }
         if let proof, !(await proof.unchanged(scope)) { return .changed }
         guard !Task.isCancelled else { return .changed }

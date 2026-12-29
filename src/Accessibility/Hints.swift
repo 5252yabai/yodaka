@@ -5,6 +5,7 @@ struct Hint {
     var frame: CGRect
     let title: String
     var webRole: String? = nil
+    var native: NativeControl?
     var isTab = false
     var isPressGroup = false
     var isLocal = false
@@ -64,6 +65,36 @@ struct Hint {
 
     static func supportsPress(_ e: AXUIElement) -> Bool {
         pressAction(e) == true
+    }
+
+    enum NativeControl: Equatable {
+        case cell(String), textArea, toggle
+    }
+
+    private static func isSettable(_ element: AXUIElement, _ key: String) -> Bool {
+        var writable = DarwinBoolean(false)
+        return AXUIElementIsAttributeSettable(element,key as CFString,&writable) == .success && writable.boolValue
+    }
+
+    // AppKit sidebars and some SwiftUI controls accept clicks without AXPress.
+    static func nativeControl(_ element: AXUIElement, role: String,
+                              read: (AXUIElement,String) -> CFTypeRef? = attribute,
+                              settable: (AXUIElement,String) -> Bool = isSettable) -> NativeControl? {
+        switch role {
+        case kAXCellRole:
+            guard let name = read(element,kAXDescriptionAttribute) as? String, !name.isEmpty,
+                  let parent = read(element,kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+            let row = parent as! AXUIElement
+            guard read(row,kAXSubroleAttribute) as? String == "AXTableRow",
+                  read(row,kAXChildrenAttribute) as? [AXUIElement] == [element],
+                  settable(row,kAXSelectedAttribute) else { return nil }
+            return .cell(name)
+        case kAXTextAreaRole:
+            return settable(element,kAXValueAttribute) ? .textArea : nil
+        case kAXCheckBoxRole:
+            return read(element,kAXSubroleAttribute) as? String == "AXToggle" ? .toggle : nil
+        default: return nil
+        }
     }
 
     // Chromium exposes these controls even when its action list omits AXPress.
@@ -150,6 +181,12 @@ struct Hint {
         for _ in 0..<10 {
             guard let node = hit else { return .miss }
             if CFEqual(node,element) { return .match }
+            if native != nil {
+                guard case .cell = native, let kind = role(node),
+                      kind == kAXStaticTextRole || kind == kAXImageRole,
+                      press(node) == false, parent(node) == element else { return .miss }
+                return .match
+            }
             if onlyGroups, let tabWindow, CFEqual(node,tabWindow) { return .match }
             let kind = onlyGroups || retriesHit ? role(node) : nil
             onlyGroups = onlyGroups && kind == kAXGroupRole
@@ -272,6 +309,10 @@ struct Hint {
         if let webRole {
             guard Self.attribute(element,kAXRoleAttribute) as? String == webRole,
                   Self.webControl(element,role:webRole) else { return false }
+        } else if let native {
+            guard let role = Self.attribute(element,kAXRoleAttribute) as? String,
+                  Self.nativeControl(element,role:role) == native,
+                  Self.bounds(element)?.contains(point) == true else { return false }
         } else if !Self.supportsPress(element) { return false }
         // An uncorrected hint can also become stale if the page was pinched after opening.
         let page = webArea.flatMap { Self.zoomPage($0,pinched:proof != nil) }
@@ -500,7 +541,11 @@ struct Hint {
             let semantic = inWeb && webControl(e,role:role)
             tree.append(children,in:area,row:semantic && role == "AXRow" ? e : nil)
             if enteringPage { return nil }
-            guard isCandidate(role:role,semantic:semantic,press:supportsPress(e)) else { return nil }
+            var native: NativeControl?
+            if !isCandidate(role:role,semantic:semantic,press:supportsPress(e)) {
+                guard !inWeb, scope.pid != getpid(), let control = nativeControl(e,role:role) else { return nil }
+                native = control
+            }
             let button = !inWeb && role == kAXButtonRole
             var values: CFArray?
             if !button || AXUIElementCopyMultipleAttributeValues(e,buttonAttributes,[],&values) != .success {
@@ -542,7 +587,7 @@ struct Hint {
                 if let parent { tabBar = tabBars.container(for:parent) }
             }
             return Hint(element:e,frame:frame.offsetBy(dx:-screen.minX,dy:-screen.minY),title:title,
-                        webRole:semantic ? role : nil,isTab:tab,isPressGroup:role == kAXGroupRole,isLocal:scope.pid == getpid(),
+                        webRole:semantic ? role : nil,native:native,isTab:tab,isPressGroup:role == kAXGroupRole,isLocal:scope.pid == getpid(),
                         tabBar:tabBar,
                         webArea:webArea,identifier:fields[6] as? String)
         },probe:{ hint in

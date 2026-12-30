@@ -97,7 +97,7 @@ final class HintScrollTests: XCTestCase {
             Hint(element:app,frame:CGRect(x:80+i%8*54,y:110+i/8*42,width:38,height:26),title:"Item \(i)")
         }
         canvas.present(items,in:HintScope(scope))
-        let choice = try XCTUnwrap(canvas.choices.first { $0.0 == "AJ" })
+        let choice = try XCTUnwrap(canvas.choices.first { $0.0 == "5J" })
         let scroll = session.makeScrollSession(manual:false)
         scroll.targets = [0,1].map { i in
             let pane = CGRect(x:i*360,y:50,width:360,height:420)
@@ -128,8 +128,8 @@ final class HintScrollTests: XCTestCase {
         }
         try press(49)
         XCTAssertTrue(canvas.hover)
-        try press(0)
-        XCTAssertEqual(canvas.prefix,"A")
+        try press(23)
+        XCTAssertEqual(canvas.prefix,"5")
         try press(38)
         XCTAssertEqual(selection,quartzPoint(choice.1.center,screen:screen))
         XCTAssertFalse(session.panel.isVisible)

@@ -34,35 +34,35 @@ struct HintLayout {
         return position(best,size.width)
     }
 
-    init(_ hints: [Hint], bounds: CGRect, guideSize: CGSize, twoKeys: Bool = false, compactWidth: CGFloat? = nil,
+    init(_ entries: [(String,Hint)], bounds: CGRect, guideSize: CGSize, compactWidth: CGFloat? = nil,
          pinnedGuide: CGRect? = nil) {
         // Code order stays fixed when more controls arrive above the first batch.
-        let order = hints.indices.sorted { hints[$0].frame.minY < hints[$1].frame.minY }
-        let frames = order.map { hints[$0].frame }
+        let order = entries.indices.sorted { entries[$0].1.frame.minY < entries[$1].1.frame.minY }
+        let frames = order.map { entries[$0].1.frame }
         let safe = bounds.insetBy(dx:3,dy:3)
         let bar = Self.guideFrame(in:bounds,size:guideSize,targets:frames,compactWidth:compactWidth,keeping:pinnedGuide)
         guide = bar
         var taken = [bar]
-        var boxes = Array(repeating:CGRect.zero,count:hints.count)
-        let width: CGFloat = twoKeys || hints.count > HintLabels.alphabet.count ? 20 : 17
-        func box(_ x: CGFloat, _ y: CGFloat) -> CGRect {
-            CGRect(x:min(max(x,safe.minX),safe.maxX-width).rounded(),
-                   y:min(max(y,safe.minY),safe.maxY-16).rounded(),width:width,height:16)
-        }
+        var boxes = Array(repeating:CGRect.zero,count:entries.count)
         func free(_ rect: CGRect) -> Bool {
             let padded = rect.insetBy(dx:-2,dy:-2)
             return !taken.contains { $0.intersects(padded) }
         }
         var row = 0
-        while row < hints.count {
+        while row < entries.count {
             var end = row+1
             let top = frames[row].minY
-            while end < hints.count && frames[end].minY-top <= 2 { end += 1 }
+            while end < entries.count && frames[end].minY-top <= 2 { end += 1 }
             // Place small controls (e.g. disclosure arrows) before the rows containing them.
             let indices = (row..<end).sorted {
                 (frames[$0].width,frames[$0].minX) < (frames[$1].width,frames[$1].minX)
             }
             for i in indices {
+                let width: CGFloat = entries[order[i]].0.count == 2 ? 20 : 17
+                func box(_ x: CGFloat, _ y: CGFloat) -> CGRect {
+                    CGRect(x:min(max(x,safe.minX),safe.maxX-width).rounded(),
+                           y:min(max(y,safe.minY),safe.maxY-16).rounded(),width:width,height:16)
+                }
                 let x = frames[i].minX
                 let options = [box(x,top),box(x+7,top),box(x-7,top)]
                 var chosen = options.first(where:free)

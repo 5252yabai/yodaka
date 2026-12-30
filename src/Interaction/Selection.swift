@@ -196,6 +196,7 @@ extension InteractionSession {
         if let scrolling, !canvas.hintMode { scrolling.handle(event); return }
         let code = event.keyCode
         if event.isARepeat && !(123...126).contains(code) { return }
+        if canvas.hintMode, let key = HintLabels.character(for:code), canvas.consumeCancelledSuffix(key) { return }
         if canvas.hintMode, canvas.grid.history.isEmpty {
             let command = canvas.prefix.isEmpty && KeyLayout.character(for:code).map(HintLabels.scrollKeys.contains) == true
             let modifiers = event.modifierFlags.intersection([.control,.command,.option])

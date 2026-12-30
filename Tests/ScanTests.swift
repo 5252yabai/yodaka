@@ -54,6 +54,7 @@ func checkScan() async {
     let start = clock.now
     var began = [AXUIElement:ContinuousClock.Instant]()
     var original = [Hint.Identity:String]()
+    var pending = ""
     var first: Duration?
     var updates = 0
     var previous = 0
@@ -72,29 +73,30 @@ func checkScan() async {
             first = elapsed
             precondition(batch.count < 130 && elapsed < .milliseconds(1200))
             precondition(canvas.choices.filter { $0.1.title == "Tool" }.count == 8)
-            for (key,hint) in canvas.choices {
-                precondition(key.count == 2)
-                original[hint.identity] = key
-            }
-            canvas.prefix = "A"
+        }
+        precondition(canvas.prefix == pending && !canvas.choices.isEmpty)
+        canvas.prefix = ""
+        for (key,hint) in canvas.choices {
+            if let old = original[hint.identity] { precondition(key.hasPrefix(old)) }
+            original[hint.identity] = key
+        }
+        if let pair = canvas.choices.first(where:{ $0.0.count == 2 }) {
+            pending = String(pair.0.prefix(1))
+            canvas.prefix = pending
         } else {
-            precondition(canvas.prefix == "A" && !canvas.choices.isEmpty)
-            canvas.prefix = ""
-            for (key,hint) in canvas.choices {
-                if let old = original[hint.identity] { precondition(key == old) }
-                original[hint.identity] = key
-            }
-            canvas.prefix = "A"
+            precondition(batch.count <= 29)
         }
     }
     let end = clock.now-start
     precondition(result?.count == 138 && began.count == 130 && updates >= 1)
     canvas.present(result!,in:HintScope(fixture.scope))
-    precondition(canvas.prefix == "A")
+    precondition(canvas.prefix == pending)
     canvas.prefix = ""
     precondition(Set(canvas.choices.map { $0.0 }).count == 138)
     precondition(Set(canvas.choices.map { $0.1.element }) == Set(fixture.buttons))
-    precondition(canvas.choices.allSatisfy { original[$0.1.identity] == nil || original[$0.1.identity] == $0.0 })
+    for (key,hint) in canvas.choices {
+        if let old = original[hint.identity] { precondition(key.hasPrefix(old)) }
+    }
     print("First preview \(first!) with 8/8 tools, final \(end) with 138/138, \(updates) previews")
 
     // The tools live in different quadrants, with the bottom group in a long list.

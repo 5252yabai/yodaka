@@ -153,9 +153,8 @@ final class Canvas: NSView {
     var notice = "" { didSet { updateHints() } }
     private var labels = HintLabels()
     private var displayedScope: HintScope?
-    private var assigned = [String]()
-    private var twoKeys = false
-    var hints = [Hint]() { didSet { displayedScope = nil; assigned = []; twoKeys = false; updateHints() } }
+    private var assigned = [Hint.Identity:String]()
+    var hints = [Hint]() { didSet { displayedScope = nil; assigned = [:]; updateHints() } }
     var webScroll: WebHintScroll? { didSet { needsDisplay = true } }
     var scroll: ScrollDisplay? { didSet { updateHints() } }
     var hintMode = false {
@@ -176,7 +175,12 @@ final class Canvas: NSView {
         showsDetails.toggle()
         layoutSubtreeIfNeeded()
     }
-    var prefix = "" { didSet { needsDisplay = true } }
+    private var cancelledSuffixes = Set<Character>()
+    var prefix = "" { didSet { cancelledSuffixes.removeAll(); needsDisplay = true } }
+    func consumeCancelledSuffix(_ key: Character) -> Bool {
+        defer { cancelledSuffixes.removeAll() }
+        return cancelledSuffixes.contains(key)
+    }
     var hover = false { didSet { updateHints() } }
     var loading = false { didSet { updateHints() } }
     var snap: Hint? {
@@ -190,8 +194,8 @@ final class Canvas: NSView {
     func present(_ candidates: [Hint], in scope: HintScope, preview: Bool = false) {
         var seen = Set<Hint.Identity>()
         let items = candidates.filter { seen.insert($0.identity).inserted }
-        // Don't turn a pending second keystroke into a one-key click.
-        assign(items,in:scope,preview:preview,twoKeys:preview || items.count > HintLabels.alphabet.count || twoKeys)
+        let keys = labels.assign(items,in:scope,preview:preview)
+        update(items,in:scope,keys:keys)
     }
 
     func beginWebScroll(at point: CGPoint) {
@@ -204,26 +208,30 @@ final class Canvas: NSView {
         webScroll?.observe(moved)
         guard !hints.elementsEqual(moved,by:{ $0.frame == $1.frame && $0.identity == $1.identity }) else { return }
         // Reserve keys even when every target has temporarily left the viewport.
-        assign(moved,in:scope,preview:true,twoKeys:twoKeys)
+        update(moved,in:scope,keys:assigned)
     }
 
-    private func assign(_ items: [Hint], in scope: HintScope, preview: Bool, twoKeys: Bool) {
-        if displayedScope != scope { prefix = "" }
+    private func update(_ items: [Hint], in scope: HintScope, keys: [Hint.Identity:String]) {
+        let changedScope = displayedScope != scope
         let pending = prefix.isEmpty ? [] : labeled.filter { $0.0.hasPrefix(prefix) }
-        guard let keys = labels.assign(items,in:scope,preview:preview,twoKeys:twoKeys) else { return }
         hints = items
         displayedScope = scope
         assigned = keys
-        self.twoKeys = twoKeys
-        if !pending.isEmpty {
+        if !prefix.isEmpty {
             let current = Dictionary(uniqueKeysWithValues:choices.map { ($0.0,$0.1.identity) })
-            if pending.contains(where:{ current[$0.0] != $0.1.identity }) { prefix = "" }
+            if changedScope || pending.contains(where:{ current[$0.0] != $0.1.identity }) {
+                // The next key may still be completing a label that just disappeared.
+                prefix = ""
+                cancelledSuffixes = Set(pending.compactMap { $0.0.last })
+            }
         }
     }
 
     private var labeled: [(String,Hint)] {
         if grid.history.isEmpty, !assigned.isEmpty {
-            return Array(zip(assigned,hints))
+            return hints.prefix(HintLabels.limit).compactMap { hint in
+                assigned[hint.identity].map { ($0,hint) }
+            }
         }
         let items = Array(hints.lazy.filter { self.grid.rect.contains($0.center) }.prefix(HintLabels.limit))
         return items.enumerated().map { (HintLabels.code($0.offset,total:items.count,inGrid:!grid.history.isEmpty),$0.element) }
@@ -289,8 +297,8 @@ final class Canvas: NSView {
                            width:guide.size.width,height:guide.size.height)
         } else {
             let entries = labeled
-            let layout = HintLayout(entries.map { $0.1 },bounds:bounds,guideSize:guide.size,
-                                    twoKeys:entries.first?.0.count == 2,compactWidth:guide.compactWidth,pinnedGuide:pinnedGuide)
+            let layout = HintLayout(entries,bounds:bounds,guideSize:guide.size,
+                                    compactWidth:guide.compactWidth,pinnedGuide:pinnedGuide)
             badges = entries.indices.map { (entries[$0].0,layout.badges[$0]) }
             frame = layout.guide
         }

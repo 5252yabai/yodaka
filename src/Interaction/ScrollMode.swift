@@ -3,27 +3,60 @@ import Scrolling
 import Targeting
 
 extension InteractionSession {
-    func toggleScroll() {
-        if scrolling != nil { panel.orderOut(nil); return }
-        guard let screen = panel.isVisible ? target : NSScreen.main,
-              let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+    func showScroll(on screen: NSScreen) {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
         let manual = panel.isVisible && !canvas.hintMode && !canvas.grid.history.isEmpty
             ? quartzPoint(canvas.snap?.center ?? canvas.grid.center,screen:screen) : nil
         finder.invalidate()
         clearSelection()
         target = screen
-        let session = makeScrollSession(manual:manual != nil)
-        scrolling = session
         panel.setFrame(screen.frame,display:false,animate:false)
         canvas.scroll = ScrollDisplay()
         panel.makeKeyAndOrderFront(nil)
+        startScrolling(pid:pid,on:screen,at:manual)
+    }
+
+    func scrollFromHints(_ event: NSEvent, on screen: NSScreen) {
+        guard !event.isARepeat else { return }
+        if scrolling == nil, let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier {
+            startScrolling(pid:pid,on:screen,at:nil)
+        }
+        if scrollSearch != nil {
+            pendingScrollKeys.append(event)
+        } else {
+            scrolling?.handle(event)
+        }
+    }
+
+    func stopScrollInput() {
+        pendingScrollKeys.removeAll()
+        scrolling?.stop()
+    }
+
+    func endScrolling() {
+        scrollSearch?.cancel()
+        scrollSearch = nil
+        stopScrollInput()
+        scrolling = nil
+        canvas.scroll = nil
+    }
+
+    private func startScrolling(pid: pid_t, on screen: NSScreen, at manual: CGPoint?) {
+        let session = makeScrollSession(manual:manual != nil)
+        scrolling = session
         guard pid != getpid() else { canvas.notice = "스크롤할 창을 먼저 선택하세요"; return }
         guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
             canvas.notice = "스크롤하려면 손쉬운 사용 권한을 허용하세요"
             return
         }
         let bounds = screenBounds(screen)
-        scan = Task { await session.start(pid:pid,bounds:bounds,at:manual) }
+        scrollSearch = Task { [weak self] in
+            await session.start(pid:pid,bounds:bounds,at:manual)
+            guard let self, !Task.isCancelled else { return }
+            self.scrollSearch = nil
+            for key in self.pendingScrollKeys { session.handle(key) }
+            self.pendingScrollKeys.removeAll()
+        }
     }
 
     func makeScrollSession(manual: Bool) -> ScrollSession {
@@ -33,11 +66,14 @@ extension InteractionSession {
         }) { [weak self] event in
             guard let self else { return }
             switch event {
-            case .region(let frame, let point, let index, let count):
+            case .region(let frame, let point, let index, let count, let subpanes):
                 self.canvas.notice = ""
-                self.canvas.scroll = ScrollDisplay(frame:frame,point:point,index:index,count:count)
-            case .moved:
+                self.canvas.scroll = ScrollDisplay(frame:frame,point:point,index:index,count:count,subpanes:subpanes)
+            case .moved(let wheel):
                 self.lastScroll = .now
+                if self.canvas.hintMode, !self.selecting, let screen = self.target {
+                    self.followScroll(wheel,on:screen)
+                }
             case .close:
                 self.dismiss()
             case .noWindow:

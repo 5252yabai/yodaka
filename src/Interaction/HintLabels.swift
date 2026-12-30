@@ -1,16 +1,24 @@
 import AppKit
+import Keyboard
 import Targeting
 
 // Keep label slots independently of the short-lived scan cache. A slot never
 // stores the frame or action to execute: those always come from the new scan.
 struct HintLabels {
     static let alphabet = Array("ASDFJKL;GHQWERTYUIOPZXCVBNM,.")
-    static let limit = alphabet.count * alphabet.count
+    static let scrollKeys = "JKDUG"
+    private static let initials = alphabet.filter { !scrollKeys.contains($0) } + Array("12345")
+    private static let digits: [UInt16:Character] = [18:"1",19:"2",20:"3",21:"4",23:"5"]
+    static let limit = initials.count * alphabet.count
 
-    static func code(_ index: Int, total: Int) -> String {
-        let n = alphabet.count
-        if total <= n { return String(alphabet[index]) }
-        return String([alphabet[index / n],alphabet[index % n]])
+    static func character(for code: UInt16) -> Character? {
+        KeyLayout.character(for:code) ?? digits[code]
+    }
+
+    static func code(_ index: Int, total: Int, inGrid: Bool = false) -> String {
+        let first = inGrid ? alphabet : initials
+        if total <= first.count { return String(first[index]) }
+        return String([first[index / alphabet.count],alphabet[index % alphabet.count]])
     }
 
     private struct Snapshot {

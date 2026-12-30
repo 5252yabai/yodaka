@@ -26,9 +26,7 @@ extension InteractionSession {
     }
 
     func clearSelection() {
-        scrolling?.stop()
-        scrolling = nil
-        canvas.scroll = nil
+        endScrolling()
         cancelSelection()
         canvas.hintMode = false
         resetHintInput()
@@ -65,14 +63,15 @@ extension InteractionSession {
         }
     }
 
-    func followScroll(_ event: NSEvent, on screen: NSScreen) {
+    func followScroll(_ event: NSEvent?, on screen: NSScreen) {
         let tracking = lastHintScroll != nil
-        if !tracking, let point = event.cgEvent?.location {
+        let pane = canvas.scroll?.frame
+        if !tracking || lastHintScroll?.pane != pane, let point = event?.cgEvent?.location {
             let frame = screenBounds(screen)
             canvas.beginWebScroll(at:CGPoint(x:point.x-frame.minX,y:point.y-frame.minY))
         }
-        canvas.webScroll?.scroll(event)
-        lastHintScroll = .now
+        if let event { canvas.webScroll?.scroll(event) }
+        lastHintScroll = (.now,pane)
         guard !tracking else { return }
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { dismiss(); return }
         scan?.cancel()
@@ -101,7 +100,7 @@ extension InteractionSession {
                 guard let moved else { dismiss(); return }
                 canvas.reposition(moved,in:hintScope)
             }
-            guard let lastHintScroll, ContinuousClock.now - lastHintScroll < .milliseconds(180) else { return }
+            guard let lastHintScroll, ContinuousClock.now - lastHintScroll.time < .milliseconds(180) else { return }
             if canvas.webScroll != nil { nextCheck = .now + .milliseconds(16) }
         }
     }
@@ -147,6 +146,7 @@ extension InteractionSession {
     }
 
     func fallback(_ reason: String) {
+        endScrolling()
         canvas.webScroll = nil
         scan?.cancel()
         scan = nil
@@ -170,7 +170,7 @@ extension InteractionSession {
         case 44: return
         case 49: canvas.hover.toggle()
         default:
-            guard !canvas.hints.isEmpty, let key = KeyLayout.character(for:event.keyCode) else { return }
+            guard !canvas.hints.isEmpty, let key = HintLabels.character(for:event.keyCode) else { return }
             let typed = canvas.prefix + String(key)
             let choices = canvas.choices
             if let match = choices.first(where:{ $0.0 == typed }) {
@@ -189,13 +189,29 @@ extension InteractionSession {
         if event.keyCode == 44, canvas.hintMode || scrolling != nil,
            event.modifierFlags.intersection([.control,.option,.command]).isEmpty {
             guard !event.isARepeat, canvas.notice.isEmpty else { return }
-            scrolling?.stop()
+            stopScrollInput()
             canvas.toggleHelp()
             return
         }
-        if let scrolling { scrolling.handle(event); return }
+        if let scrolling, !canvas.hintMode { scrolling.handle(event); return }
         let code = event.keyCode
         if event.isARepeat && !(123...126).contains(code) { return }
+        if canvas.hintMode, canvas.grid.history.isEmpty {
+            let command = canvas.prefix.isEmpty && KeyLayout.character(for:code).map(HintLabels.scrollKeys.contains) == true
+            let modifiers = event.modifierFlags.intersection([.control,.command,.option])
+            if code == 48 && modifiers == .option {
+                guard NSScreen.screens.count > 1 else { return }
+            } else if command || code == 48 || code == 125 || code == 126 {
+                guard modifiers.isEmpty else {
+                    stopScrollInput()
+                    return
+                }
+                canvas.prefix = ""
+                scrollFromHints(event,on:screen)
+                return
+            }
+            stopScrollInput()
+        }
         if canvas.hintMode && code != 53 && code != 48 { hintKey(event,screen:screen); return }
         if capture == nil { canvas.notice = "" }
         let shift = event.modifierFlags.contains(.shift)

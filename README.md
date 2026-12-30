@@ -8,7 +8,7 @@ macOS에서 키보드로 클릭하고 스크롤하는 도구입니다. 버튼과
 
 | 선택할 대상 | 시작 키 | 다음 동작 |
 | --- | --- | --- |
-| 버튼 · 링크 · 탭 | <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>E</kbd> | 표시된 한두 글자를 순서대로 입력 |
+| 버튼 · 링크 · 탭 | <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>E</kbd> | 라벨 입력으로 클릭 · <kbd>J</kbd> 아래 · <kbd>K</kbd> 위 |
 | 화면의 한 점 | <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>G</kbd> | 영역을 좁힌 뒤 <kbd>Return</kbd> |
 | [스크롤할 영역](docs/usage.md#scroll) | <kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>J</kbd> | <kbd>J</kbd> 아래 · <kbd>K</kbd> 위 · <kbd>Tab</kbd> 영역 변경 |
 

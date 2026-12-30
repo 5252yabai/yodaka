@@ -5,9 +5,9 @@ import WindowAccess
 @MainActor
 package final class ScrollSession {
     package enum Event {
-        case region(frame: CGRect?, point: CGPoint?, index: Int, count: Int)
+        case region(frame: CGRect?, point: CGPoint?, index: Int, count: Int, subpanes: [CGRect] = [])
         case noWindow, unavailable
-        case moved
+        case moved(wheel: NSEvent?)
         case close
     }
 
@@ -50,9 +50,13 @@ package final class ScrollSession {
     private func displayRegion() {
         guard let region = selected else { update(.unavailable); return }
         let origin = region.scope.screen.origin
+        let subpanes = targets.compactMap { other -> CGRect? in
+            guard other.frame != region.frame, region.frame.contains(other.frame) else { return nil }
+            return other.frame.offsetBy(dx:-origin.x,dy:-origin.y)
+        }
         update(.region(frame:region.manual ? nil : region.frame.offsetBy(dx:-origin.x,dy:-origin.y),
                        point:region.manual ? CGPoint(x:region.point.x-origin.x,y:region.point.y-origin.y) : nil,
-                       index:index,count:targets.count))
+                       index:index,count:targets.count,subpanes:subpanes))
     }
 
     package func release(_ code: UInt16) {

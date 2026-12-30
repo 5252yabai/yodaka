@@ -44,11 +44,17 @@ struct ScrollTarget {
         return list
     }
 
-    // Chromium exposes overflow panes as groups. Offscreen children can have
-    // a zero-height frame pinned to the clipping edge.
-    static func overflows(_ child: CGRect, in frame: CGRect) -> Bool {
-        !child.isNull && (child.minY < frame.minY-1 || child.maxY > frame.maxY+1 ||
-            (child.height == 0 && (abs(child.minY-frame.minY) < 1 || abs(child.minY-frame.maxY) < 1)))
+    static func overflows(_ child: CGRect, in frame: CGRect, viewport: CGRect? = nil) -> Bool {
+        guard !child.isNull else { return false }
+        if child.minY < frame.minY-1 || child.maxY > frame.maxY+1 { return true }
+        func atEdge(of rect: CGRect) -> Bool {
+            abs(child.minY-rect.minY) < 1 || abs(child.minY-rect.maxY) < 1
+        }
+        guard atEdge(of:frame) else { return false }
+        // Chromium preserves the row width when the page clips it. An inner
+        // scroller collapses offscreen children to 0×0 or 0×1 at its edge.
+        if child.width == 0 { return child.height <= 1 }
+        return child.height == 0 && viewport.map(atEdge) != true
     }
 
     private static func overflowPane(_ group: AXUIElement, inside clip: CGRect, outline: Bool) -> CGRect? {
@@ -64,7 +70,7 @@ struct ScrollTarget {
             var children: CFArray?
             if AXUIElementCopyAttributeValues(group,key,index,1,&children) == .success,
                let child = (children as? [AXUIElement])?.first, let rect = AX.bounds(child),
-               overflows(rect,in:box) { return box.intersection(clip) }
+               overflows(rect,in:box,viewport:outline ? nil : clip) { return box.intersection(clip) }
         }
         return nil
     }
@@ -251,7 +257,7 @@ struct ScrollTarget {
         return .ready(bar)
     }
 
-    func state(for delta: Int32, jumping: Bool) async -> State {
+    func state(for delta: Int32, jumping: Bool, retryWebHit: Bool = true) async -> State {
         guard !Task.isCancelled else { return .paused }
         switch scope.status(expectedFrame:windowBounds) {
         case .unavailable: return .paused
@@ -264,8 +270,14 @@ struct ScrollTarget {
         // Rows can disappear between hit testing and walking their parents.
         guard let leaf = Self.hit(point,in:scope) else { return .paused }
         guard let element else { return .ready(nil) }
-        guard let rect = AX.bounds(element), rect.contains(point),
-              Self.ancestors(of:leaf,in:scope.window).contains(element) else { return .paused }
+        guard let rect = AX.bounds(element), rect.contains(point) else { return .paused }
+        guard Self.ancestors(of:leaf,in:scope.window).contains(element) else {
+            // Chromium can return the page on the first hit after switching panes.
+            // Revalidate the window and focus before sending the first wheel event.
+            guard web, retryWebHit else { return .paused }
+            try? await Task.sleep(for:.milliseconds(10))
+            return await state(for:delta,jumping:jumping,retryWebHit:false)
+        }
         guard nested || jumping, let bar = AX.related(element,kAXVerticalScrollBarAttribute),
               let value = AX.attribute(bar,kAXValueAttribute) as? Double else { return .ready(nil) }
         // AppKit scroll bars expose a normalized value without min/max.

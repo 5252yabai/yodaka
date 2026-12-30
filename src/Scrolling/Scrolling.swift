@@ -40,7 +40,7 @@ extension ScrollSession {
     private func postWheel(_ delta: Int32, to region: ScrollTarget) -> Bool {
         guard let wheel = ScrollSession.wheel(delta,at:region.point) else { return false }
         wheel.post(tap:.cgSessionEventTap)
-        update(.moved)
+        update(.moved(wheel:NSEvent(cgEvent:wheel)))
         return true
     }
 
@@ -75,7 +75,7 @@ extension ScrollSession {
                     guard case .ready(let next) = await checkedState(direction,in:region,jumping:true),
                           next?.element == current.element else { return false }
                     writable = current.move(direction,progress:progress)
-                    if writable { update(.moved) }
+                    if writable { update(.moved(wheel:nil)) }
                     return writable
                 }
                 if writable { return }

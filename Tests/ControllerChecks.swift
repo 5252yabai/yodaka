@@ -101,8 +101,8 @@ extension InteractionSession {
         precondition(Hint.unique([row]).count == 1)
         let targets = Hint.unique([row,link,link])
         precondition(targets.count == 1 && targets[0].webRole == "AXLink")
-        let physicalKeys = Set((0...127).compactMap { KeyLayout.character(for:UInt16($0)) })
-        precondition(physicalKeys.count == 30)
+        let physicalKeys = Set((0...127).compactMap { HintLabels.character(for:UInt16($0)) })
+        precondition(physicalKeys.count == 35)
         for count in [1,HintLabels.alphabet.count,HintLabels.alphabet.count+1,HintLabels.limit] {
             let labels = (0..<count).map { HintLabels.code($0,total:count) }
             precondition(Set(labels).count == count && labels.allSatisfy { $0.count == labels[0].count })

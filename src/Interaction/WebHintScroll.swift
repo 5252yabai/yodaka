@@ -6,6 +6,7 @@ import Targeting
 struct WebHintScroll {
     let point: CGPoint
     private let viewport: CGRect
+    private let keyboard: Bool
     private let anchors: [Hint.Identity:(frame: CGRect, badge: CGRect)]
     private var moved = Set<Hint.Identity>()
     private var fixed = [CGRect]()
@@ -18,12 +19,14 @@ struct WebHintScroll {
     private var previous = CGSize.zero
     private var latest = CGSize.zero
 
-    init?(hints: [Hint], badges: [CGRect], at point: CGPoint) {
-        guard let viewport = hints.compactMap(\.webViewport).first(where:{ $0.contains(point) }) else { return nil }
+    init?(hints: [Hint], badges: [CGRect], at point: CGPoint, in pane: ScrollDisplay? = nil) {
+        guard let page = hints.compactMap(\.webViewport).first(where:{ $0.contains(point) }) else { return nil }
         self.point = point
-        self.viewport = viewport
+        keyboard = pane != nil
+        viewport = pane?.frame.map { page.intersection($0) } ?? page
         var anchors = [Hint.Identity:(CGRect,CGRect)]()
-        for (hint,badge) in zip(hints,badges) where hint.webViewport == viewport {
+        for (hint,badge) in zip(hints,badges) where hint.webViewport == page {
+            if let pane, pane.frame?.contains(hint.center) == false || pane.subpanes.contains(where:{ $0.contains(hint.center) }) { continue }
             anchors[hint.identity] = (hint.frame,badge)
         }
         guard !anchors.isEmpty else { return nil }
@@ -44,17 +47,20 @@ struct WebHintScroll {
             displayed = translation
             return
         }
-        let interval = event.timestamp - (lastInput ?? event.timestamp)
-        lastInput = event.timestamp
+        // Our wheel event can still have a zero timestamp when we post it.
+        let time = keyboard && event.timestamp == 0 ? ProcessInfo.processInfo.systemUptime : event.timestamp
+        let interval = time - (lastInput ?? time)
+        lastInput = time
         let coasting = event.momentumPhase == .began || event.momentumPhase == .changed
-        guard interval > 0, event.phase == .changed || coasting else {
+        let continuous = keyboard ? interval < 1.0/30 : event.phase == .changed || coasting
+        guard interval > 0, continuous else {
             presentationDelay = nil
             displayed = translation
             return
         }
-        // At 120 Hz Chromium typically trails by one frame. Interpolate by
-        // time so a coalesced event doesn't jump ahead and stall on the next.
-        let delay = presentationDelay ?? (interval < 1.0/90 ? 1.0/120 : 0)
+        // Keyboard events reach the overlay before the browser processes them.
+        // Account for one pending step and interpolate coalesced trackpad input.
+        let delay = keyboard ? 1.0/60 : presentationDelay ?? (interval < 1.0/90 ? 1.0/120 : 0)
         presentationDelay = delay
         let fraction = min(1,delay/interval)
         displayed = CGSize(width:translation.width-dx*fraction,height:translation.height-dy*fraction)

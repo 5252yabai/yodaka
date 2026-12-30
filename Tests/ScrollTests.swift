@@ -1,6 +1,27 @@
 @testable import Scrolling
 import AppKit
 @testable import WindowAccess
+import XCTest
+
+final class ScrollPaneTests: XCTestCase {
+    func testPageClippingDoesNotTurnAnOrdinaryListIntoAScrollPane() {
+        let page = CGRect(x:225,y:147,width:840,height:808)
+        let list = CGRect(x:435,y:237,width:320,height:718)
+        let card = CGRect(x:435,y:955,width:320,height:0)
+        XCTAssertFalse(ScrollTarget.overflows(card,in:list,viewport:page))
+        XCTAssertTrue(ScrollTarget.overflows(card,in:list,viewport:page.insetBy(dx:0,dy:-100)))
+    }
+
+    func testInnerPaneIsRecognizedAtBothEndsEvenWhenFlushWithPage() {
+        let page = CGRect(x:225,y:147,width:840,height:808)
+        let sidebar = CGRect(x:578,y:187,width:105,height:768)
+        let last = CGRect(x:683,y:955,width:0,height:0)
+        let first = CGRect(x:683,y:187,width:0,height:1)
+        XCTAssertTrue(ScrollTarget.overflows(last,in:sidebar,viewport:page))
+        XCTAssertTrue(ScrollTarget.overflows(first,in:sidebar,viewport:page))
+        XCTAssertFalse(ScrollTarget.overflows(CGRect(x:610,y:300,width:0,height:1),in:sidebar,viewport:page))
+    }
+}
 
 @MainActor
 func checkScrolling() {

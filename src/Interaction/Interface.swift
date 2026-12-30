@@ -14,8 +14,10 @@ package final class InteractionSession {
     let canvas = Canvas()
     var target: NSScreen?
     var scrolling: ScrollSession?
+    var scrollSearch: Task<Void,Never>?
+    var pendingScrollKeys = [NSEvent]()
     var lastScroll: ContinuousClock.Instant?
-    var lastHintScroll: ContinuousClock.Instant?
+    var lastHintScroll: (time: ContinuousClock.Instant, pane: CGRect?)?
     let finder = TargetFinder(firstBatchSize:HintLabels.alphabet.count + 1)
     var scan: Task<Void,Never>?
     var hintScope: HintScope?
@@ -39,10 +41,11 @@ package final class InteractionSession {
     }
 
     package func toggle(_ mode: InteractionMode) {
-        guard mode != .scroll else { toggleScroll(); return }
-        let hints = mode == .hints
-        if panel.isVisible && scrolling == nil && canvas.hintMode == hints { dismiss(); return }
-        if let screen = panel.isVisible ? target : NSScreen.main { show(screen,hints:hints) }
+        let active: InteractionMode = canvas.hintMode ? .hints : (scrolling == nil ? .grid : .scroll)
+        if panel.isVisible && active == mode { dismiss(); return }
+        guard let screen = panel.isVisible ? target : NSScreen.main else { return }
+        if mode == .scroll { showScroll(on:screen) }
+        else { show(screen,hints:mode == .hints) }
     }
 
     package func dismiss() {
@@ -68,6 +71,7 @@ package final class InteractionSession {
             if ScrollSession.owns(event) { return }
             if event.type == .scrollWheel, panel.isVisible, canvas.hintMode, !selecting,
                canvas.grid.history.isEmpty, let target {
+                if scrolling != nil { endScrolling() }
                 followScroll(event,on:target)
                 return
             }

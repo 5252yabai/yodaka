@@ -127,6 +127,7 @@ struct ScrollDisplay {
     var point: CGPoint?
     var index = 0
     var count = 0
+    var subpanes = [CGRect]()
 }
 
 final class Canvas: NSView {
@@ -196,7 +197,7 @@ final class Canvas: NSView {
     func beginWebScroll(at point: CGPoint) {
         layoutSubtreeIfNeeded()
         if !guideContent.isHidden { pinnedGuide = guideContent.destination }
-        webScroll = WebHintScroll(hints:hints,badges:badges.map(\.1),at:point)
+        webScroll = WebHintScroll(hints:hints,badges:badges.map(\.1),at:point,in:scroll)
     }
 
     func reposition(_ moved: [Hint], in scope: HintScope) {
@@ -225,7 +226,7 @@ final class Canvas: NSView {
             return Array(zip(assigned,hints))
         }
         let items = Array(hints.lazy.filter { self.grid.rect.contains($0.center) }.prefix(HintLabels.limit))
-        return items.enumerated().map { (HintLabels.code($0.offset,total:items.count),$0.element) }
+        return items.enumerated().map { (HintLabels.code($0.offset,total:items.count,inGrid:!grid.history.isEmpty),$0.element) }
     }
 
     var choices: [(String,Hint)] {
@@ -234,17 +235,28 @@ final class Canvas: NSView {
 
     private let badgeImages = BadgeCache()
 
-    private var helpShortcuts: [(String,String)] {
-        if let scroll {
+    private func helpShortcuts(compact: Bool = false) -> [(String,String)] {
+        if let scroll, !hintMode {
             var actions = [("J","↓"),("K","↑")]
             if scroll.count > 1 { actions.append(("Tab","\(scroll.index+1)/\(scroll.count)")) }
             if scroll.frame != nil { actions.append(("D/U","반 화면")) }
             return actions + [("gg","맨 위"),("⇧G","맨 아래")]
         }
-        var actions = [("",hover ? "라벨 입력으로 포인터 이동" : "라벨 입력으로 클릭")]
+        var actions = compact ? [] : [("",hover ? "라벨 입력으로 포인터 이동" : "라벨 입력으로 클릭")]
         if !hover { actions.append(("⇧","우클릭")) }
         actions.append(("Space",hover ? "클릭" : "이동"))
-        if NSScreen.screens.count > 1 { actions.append(("Tab","다음 화면")) }
+        if grid.history.isEmpty {
+            actions += [("J/K","↓↑"),("D/U","반 화면")]
+            actions += compact ? [("gg/⇧G","처음/끝")] : [("gg","맨 위"),("⇧G","맨 아래")]
+            if let scroll, scroll.count > 1 {
+                actions.append(("Tab","\(scroll.index+1)/\(scroll.count)"))
+            } else if scroll == nil {
+                actions.append(("Tab",compact ? "영역" : "영역 변경"))
+            }
+        }
+        if NSScreen.screens.count > 1 {
+            actions.append((grid.history.isEmpty ? "⌥Tab" : "Tab",compact ? "화면" : "다음 화면"))
+        }
         return actions
     }
 
@@ -257,15 +269,19 @@ final class Canvas: NSView {
             guideContent.reset()
             return
         }
-        let mode: ShortcutGuide.Mode = scroll != nil ? .scroll : hover ? .move : .click
-        let guide = ShortcutGuide(mode:mode,notice:notice,shortcuts:showsDetails ? helpShortcuts : [],
+        let mode: ShortcutGuide.Mode = hintMode ? (hover ? .move : .click) : .scroll
+        var guide = ShortcutGuide(mode:mode,notice:notice,shortcuts:showsDetails ? helpShortcuts() : [],
                                   onGlass:guideContent.onGlass)
+        if hintMode, guide.expanded, guide.size.width > bounds.width - 32 {
+            guide = ShortcutGuide(mode:mode,notice:notice,shortcuts:helpShortcuts(compact:true),
+                                  onGlass:guideContent.onGlass)
+        }
         let frame: CGRect
-        if let scroll {
+        if let scroll, !hintMode {
             // A manual target must stay clear of the whole bar even before expansion.
             var clearance = guide.size
             if scroll.point != nil && !showsDetails {
-                clearance = ShortcutGuide(mode:mode,notice:notice,shortcuts:helpShortcuts,
+                clearance = ShortcutGuide(mode:mode,notice:notice,shortcuts:helpShortcuts(),
                                           onGlass:guideContent.onGlass).size
             }
             let anchor = HintLayout.guideFrame(in:bounds,size:clearance,avoiding:scroll.point)
@@ -278,7 +294,7 @@ final class Canvas: NSView {
             badges = entries.indices.map { (entries[$0].0,layout.badges[$0]) }
             frame = layout.guide
         }
-        let searching = scroll.map { $0.count == 0 } ?? (loading && hints.isEmpty)
+        let searching = hintMode ? loading && hints.isEmpty : scroll?.count == 0
         guideContent.show(guide,at:frame,searching:searching && notice.isEmpty,animated:animate)
     }
 
@@ -321,7 +337,10 @@ final class Canvas: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if let scroll { drawScroll(scroll); return }
+        if let scroll {
+            drawScroll(scroll)
+            if !hintMode { return }
+        }
         if hintMode { drawHints(); return }
         var display = grid
         let region = grid.rect

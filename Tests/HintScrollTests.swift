@@ -2,6 +2,7 @@
 import AppKit
 import XCTest
 @testable import Interaction
+@testable import Scrolling
 @testable import Targeting
 
 @MainActor
@@ -77,6 +78,98 @@ func checkHintScroll() async throws {
 }
 
 final class HintScrollTests: XCTestCase {
+    @MainActor
+    func testAppKitScrollPaneChangesKeepLabelsVisibleAndSelectable() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["YODAKA_UI_CHECKS"] == "1")
+        _ = NSApplication.shared
+        let screen = NSScreen.screens[0]
+        let bounds = screenBounds(screen)
+        let app = AXUIElementCreateApplication(getpid())
+        let scope = WindowScope(pid:getpid(),screen:bounds,window:app)
+        let session = InteractionSession(shortcut:{ _ in "" },openSettings:{},requestPermission:{})
+        defer { session.dismiss() }
+        var selection: CGPoint?
+        session.previewSelection = { selection = $0 }
+        session.panel.alphaValue = 0
+        session.show(screen,hints:true)
+        let canvas = session.canvas
+        let items = (0..<40).map { i in
+            Hint(element:app,frame:CGRect(x:80+i%8*54,y:110+i/8*42,width:38,height:26),title:"Item \(i)")
+        }
+        canvas.present(items,in:HintScope(scope))
+        let choice = try XCTUnwrap(canvas.choices.first { $0.0 == "AJ" })
+        let scroll = session.makeScrollSession(manual:false)
+        scroll.targets = [0,1].map { i in
+            let pane = CGRect(x:i*360,y:50,width:360,height:420)
+            return ScrollTarget(scope:scope,focus:nil,element:app,frame:pane,
+                                point:CGPoint(x:pane.midX,y:pane.midY),windowBounds:bounds)
+        }
+        session.scrolling = scroll
+        func press(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws {
+            let key = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:flags,
+                timestamp:0,windowNumber:session.panel.windowNumber,context:nil,characters:"",
+                charactersIgnoringModifiers:"",isARepeat:false,keyCode:code))
+            session.panel.keyDown(with:key)
+        }
+        try press(38)
+        try press(48)
+        XCTAssertEqual(canvas.scroll?.index,1)
+        canvas.layoutSubtreeIfNeeded()
+        let patch = CGRect(x:choice.1.frame.minX+4,y:choice.1.frame.minY+4,width:4,height:4)
+        let image = try XCTUnwrap(canvas.bitmapImageRepForCachingDisplay(in:patch))
+        canvas.cacheDisplay(in:patch,to:image)
+        XCTAssertGreaterThan(try XCTUnwrap(image.colorAt(x:1,y:1)).alphaComponent,0.8)
+        try press(48,.shift)
+        XCTAssertEqual(canvas.scroll?.index,0)
+        if NSScreen.screens.count == 1 {
+            try press(48,.option)
+            XCTAssertEqual(canvas.scroll?.index,0)
+            XCTAssertEqual(canvas.choices.count,items.count)
+        }
+        try press(49)
+        XCTAssertTrue(canvas.hover)
+        try press(0)
+        XCTAssertEqual(canvas.prefix,"A")
+        try press(38)
+        XCTAssertEqual(selection,quartzPoint(choice.1.center,screen:screen))
+        XCTAssertFalse(session.panel.isVisible)
+
+        session.show(screen,hints:true)
+        canvas.present(Array(items.prefix(29)),in:HintScope(scope))
+        let digit = try XCTUnwrap(canvas.choices.first { $0.0 == "1" })
+        try press(18)
+        XCTAssertEqual(selection,quartzPoint(digit.1.center,screen:screen))
+        XCTAssertFalse(session.panel.isVisible)
+
+        session.toggle(.hints)
+        session.scrolling = scroll
+        session.toggle(.hints)
+        XCTAssertFalse(session.panel.isVisible)
+        XCTAssertNil(session.scrolling)
+    }
+
+    @MainActor
+    func testScrollKeysCanFinishALabelButNeverStartOne() {
+        let bounds = CGRect(x:0,y:0,width:1400,height:900)
+        let app = AXUIElementCreateApplication(getpid())
+        let scope = HintScope(WindowScope(pid:getpid(),screen:bounds,window:app))
+        let canvas = Canvas(frame:bounds)
+        canvas.grid = Grid(bounds:bounds)
+        canvas.hintMode = true
+        let buttons = (0..<841).map { i in
+            Hint(element:app,frame:CGRect(x:i%30*44,y:i/30*30,width:40,height:22),title:"Item \(i)")
+        }
+        for count in [29,841] {
+            canvas.present(Array(buttons.prefix(count)),in:scope)
+            let labels = Set(canvas.choices.map { $0.0 })
+            XCTAssertEqual(labels.count,count)
+            XCTAssertTrue(labels.allSatisfy { $0.count == (count == 29 ? 1 : 2) })
+            XCTAssertTrue(Set(labels.compactMap(\.first)).isDisjoint(with:"JKDUG"))
+        }
+        canvas.prefix = "A"
+        XCTAssertTrue(Set(canvas.choices.map { $0.0 }).isSuperset(of:["AJ","AK","AD","AU","AG"]))
+    }
+
     func testVerticalScrollIgnoresSidewaysInputUntilThePageMovesSideways() throws {
         let app = AXUIElementCreateApplication(getpid())
         let pane = CGRect(x:0,y:0,width:800,height:800)
@@ -145,6 +238,40 @@ final class HintScrollTests: XCTestCase {
         canvas.present([field],in:scope)
         canvas.layoutSubtreeIfNeeded()
         XCTAssertFalse(guide.destination.intersects(field.frame))
+
+        panel.setFrame(CGRect(x:0,y:0,width:800,height:600),display:false)
+        canvas.toggleHelp()
+        XCTAssertTrue(canvas.bounds.contains(guide.destination))
+        XCTAssertGreaterThan(guide.destination.width,start.width)
+        canvas.scroll = ScrollDisplay(frame:canvas.bounds,index:1,count:2)
+        canvas.layoutSubtreeIfNeeded()
+        XCTAssertTrue(canvas.bounds.contains(guide.destination))
+    }
+
+    @MainActor
+    func testKeyboardScrollKeepsTheLabelOnTheDisplayedWebFrame() throws {
+        let app = AXUIElementCreateApplication(getpid())
+        let pane = CGRect(x:0,y:0,width:800,height:600)
+        let frame = CGRect(x:140,y:260,width:90,height:30)
+        var link = Hint(element:app,frame:frame,title:"Link",webRole:"AXLink",webArea:app,webViewport:pane)
+        var motion = try XCTUnwrap(WebHintScroll(hints:[link],badges:[frame],at:link.center,in:ScrollDisplay(frame:pane)))
+        func step(_ delta: Int32, at time: UInt64) throws {
+            let wheel = try XCTUnwrap(ScrollSession.wheel(delta,at:link.center))
+            wheel.timestamp = time
+            motion.scroll(try XCTUnwrap(NSEvent(cgEvent:wheel)))
+        }
+        try step(-2,at:1_000_000_000)
+        XCTAssertEqual(motion.badge(for:link,default:frame),frame.offsetBy(dx:0,dy:-2))
+        try step(-5,at:1_008_333_333)
+        try step(-8,at:1_016_666_666)
+        XCTAssertEqual(motion.badge(for:link,default:frame),frame.offsetBy(dx:0,dy:-7))
+        XCTAssertTrue(motion.isPending(link))
+        link.frame.origin.y -= 15
+        motion.observe([link])
+        XCTAssertEqual(motion.badge(for:link,default:frame),link.frame)
+        XCTAssertFalse(motion.isPending(link))
+        try step(60,at:1_100_000_000)
+        XCTAssertEqual(motion.badge(for:link,default:frame),link.frame.offsetBy(dx:0,dy:60))
     }
 
     func testTrackpadGestureEndsAtTheTargetAndIgnoresOtherPanes() throws {
@@ -269,5 +396,34 @@ final class HintScrollTests: XCTestCase {
         canvas.reposition([covered,toolbar,fixed],in:scope)
         XCTAssertTrue(drawn(at:fixed.frame.origin))
         XCTAssertFalse(canvas.choices.contains { $0.1.identity == link.identity })
+
+        session.cancelSelection()
+        session.hintScope = scope
+        canvas.present([link,sibling],in:scope)
+        let scroll = session.makeScrollSession(manual:false)
+        session.scrolling = scroll
+        let left = CGRect(x:50,y:100,width:250,height:500)
+        scroll.update(.region(frame:left,point:nil,index:0,count:2))
+        let own = try XCTUnwrap(ScrollSession.wheel(-30,at:quartzPoint(link.center,screen:screen)))
+        let event = try XCTUnwrap(NSEvent(cgEvent:own))
+        scroll.update(.moved(wheel:event))
+        session.interrupt(.input(event))
+        XCTAssertTrue(drawn(at:link.frame.offsetBy(dx:0,dy:-30).origin))
+        XCTAssertTrue(drawn(at:sibling.frame.origin))
+        XCTAssertFalse(drawn(at:link.frame.origin))
+
+        // The page and a pinned side pane can share the same web viewport.
+        scroll.targets = [left,viewport].map { pane in
+            ScrollTarget(scope:scope.window,focus:nil,element:app,frame:pane,
+                         point:CGPoint(x:pane.midX,y:pane.midY),windowBounds:bounds,web:true)
+        }
+        let tab = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],
+            timestamp:0,windowNumber:session.panel.windowNumber,context:nil,characters:"\t",
+            charactersIgnoringModifiers:"\t",isARepeat:false,keyCode:48))
+        session.panel.keyDown(with:tab)
+        let right = try XCTUnwrap(ScrollSession.wheel(-26,at:quartzPoint(sibling.center,screen:screen)))
+        scroll.update(.moved(wheel:try XCTUnwrap(NSEvent(cgEvent:right))))
+        XCTAssertTrue(drawn(at:sibling.frame.offsetBy(dx:0,dy:-26).origin))
+        XCTAssertTrue(drawn(at:link.frame.origin))
     }
 }

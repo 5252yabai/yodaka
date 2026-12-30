@@ -26,6 +26,15 @@ func checkHintLabels() {
     let moved = (-5..<110).map { button($0,$0+5) }
     canvas.present(original,in:HintScope(scope))
     let keys = keyMap()
+    canvas.prefix = "A"
+    canvas.reposition(Array(original.dropFirst()),in:HintScope(scope))
+    precondition(canvas.prefix.isEmpty && keyMap()[original[1].identity] == "AS")
+    canvas.reposition([],in:HintScope(scope))
+    precondition(canvas.choices.isEmpty)
+    canvas.reposition([original[1]],in:HintScope(scope))
+    precondition(canvas.choices.first?.0 == "AS")
+    canvas.reposition(original,in:HintScope(scope))
+    precondition(keyMap() == keys)
     canvas.hints = []
     canvas.present(Array(moved.prefix(30)),in:HintScope(scope),preview:true)
     let early = keyMap()

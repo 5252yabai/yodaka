@@ -132,6 +132,7 @@ struct ScrollDisplay {
 final class Canvas: NSView {
     override var isFlipped: Bool { true }
     private let guideContent = ShortcutGuideView()
+    private var pinnedGuide: CGRect?
     private var badges = [(String,CGRect)]()
 
     override func viewDidMoveToWindow() {
@@ -152,11 +153,14 @@ final class Canvas: NSView {
     private var labels = HintLabels()
     private var displayedScope: HintScope?
     private var assigned = [String]()
-    var hints = [Hint]() { didSet { displayedScope = nil; assigned = []; updateHints() } }
+    private var twoKeys = false
+    var hints = [Hint]() { didSet { displayedScope = nil; assigned = []; twoKeys = false; updateHints() } }
+    var webScroll: WebHintScroll? { didSet { needsDisplay = true } }
     var scroll: ScrollDisplay? { didSet { updateHints() } }
     var hintMode = false {
         didSet {
             if !hintMode {
+                pinnedGuide = nil
                 showsDetails = false
                 guideContent.reset()
             }
@@ -183,16 +187,33 @@ final class Canvas: NSView {
     }
     // Grid subsets use short codes without overwriting the window assignments.
     func present(_ candidates: [Hint], in scope: HintScope, preview: Bool = false) {
-        if displayedScope != scope { prefix = "" }
-        let pending = prefix.isEmpty ? [] : choices
         var seen = Set<Hint.Identity>()
         let items = candidates.filter { seen.insert($0.identity).inserted }
         // Don't turn a pending second keystroke into a one-key click.
-        let twoKeys = preview || items.count > HintLabels.alphabet.count || assigned.first?.count == 2
+        assign(items,in:scope,preview:preview,twoKeys:preview || items.count > HintLabels.alphabet.count || twoKeys)
+    }
+
+    func beginWebScroll(at point: CGPoint) {
+        layoutSubtreeIfNeeded()
+        if !guideContent.isHidden { pinnedGuide = guideContent.destination }
+        webScroll = WebHintScroll(hints:hints,badges:badges.map(\.1),at:point)
+    }
+
+    func reposition(_ moved: [Hint], in scope: HintScope) {
+        webScroll?.observe(moved)
+        guard !hints.elementsEqual(moved,by:{ $0.frame == $1.frame && $0.identity == $1.identity }) else { return }
+        // Reserve keys even when every target has temporarily left the viewport.
+        assign(moved,in:scope,preview:true,twoKeys:twoKeys)
+    }
+
+    private func assign(_ items: [Hint], in scope: HintScope, preview: Bool, twoKeys: Bool) {
+        if displayedScope != scope { prefix = "" }
+        let pending = prefix.isEmpty ? [] : labeled.filter { $0.0.hasPrefix(prefix) }
         guard let keys = labels.assign(items,in:scope,preview:preview,twoKeys:twoKeys) else { return }
         hints = items
         displayedScope = scope
         assigned = keys
+        self.twoKeys = twoKeys
         if !pending.isEmpty {
             let current = Dictionary(uniqueKeysWithValues:choices.map { ($0.0,$0.1.identity) })
             if pending.contains(where:{ current[$0.0] != $0.1.identity }) { prefix = "" }
@@ -208,7 +229,7 @@ final class Canvas: NSView {
     }
 
     var choices: [(String,Hint)] {
-        labeled.filter { $0.0.hasPrefix(prefix) }
+        labeled.filter { $0.0.hasPrefix(prefix) && webScroll?.isVisible($0.1) != false }
     }
 
     private let badgeImages = BadgeCache()
@@ -253,7 +274,7 @@ final class Canvas: NSView {
         } else {
             let entries = labeled
             let layout = HintLayout(entries.map { $0.1 },bounds:bounds,guideSize:guide.size,
-                                    twoKeys:entries.first?.0.count == 2,compactWidth:guide.compactWidth)
+                                    twoKeys:entries.first?.0.count == 2,compactWidth:guide.compactWidth,pinnedGuide:pinnedGuide)
             badges = entries.indices.map { (entries[$0].0,layout.badges[$0]) }
             frame = layout.guide
         }
@@ -262,7 +283,13 @@ final class Canvas: NSView {
     }
 
     private func drawHints() {
-        for (code,rect) in badges where code.hasPrefix(prefix) {
+        for (index,badge) in badges.enumerated() where badge.0.hasPrefix(prefix) {
+            let code = badge.0
+            var rect = badge.1
+            if let webScroll, index < hints.count {
+                guard let anchored = webScroll.badge(for:hints[index],default:rect) else { continue }
+                rect = anchored
+            }
             let key = Badge(code:code,typed:prefix.count,hover:hover)
             badgeImages.draw(key,in:rect.insetBy(dx:-1,dy:-1))
         }

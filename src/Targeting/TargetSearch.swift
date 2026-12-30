@@ -2,19 +2,19 @@ import AppKit
 import WindowAccess
 
 extension TargetFinder {
-    func collect(_ scope: WindowScope, mode: Mode, switchedAt: ContinuousClock.Instant?,
+    func collect(_ scope: WindowScope, mode: Mode, switchedAt: ContinuousClock.Instant?, refreshing: Bool,
                  update: @escaping (Update) -> Void) async {
         let context = HintScope(scope)
         async let links = findLinks(scope,mode:mode,switchedAt:switchedAt)
         let work = cache.load(scope,preload:false) { batch in
-            guard mode == .hints,
+            guard mode == .hints, !refreshing,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == scope.pid else { return }
             update(.preview(batch,context))
         }
         let scanned = await withTaskCancellationHandler(operation:{ await work.value },onCancel:{ work.cancel() })
         guard !Task.isCancelled else { return }
         guard let scanned, !work.isCancelled else { update(.changed); return }
-        var hints = scanned.hints
+        var hints = refreshing ? await Hint.checkOverlaps(scanned.hints,in:scope,isolation:scope.axIsolation) : scanned.hints
         var notice: Notice?
         if mode == .hints, !scanned.pages.isEmpty {
             guard let zoom = await resolve(scanned.pages,in:scope) else {

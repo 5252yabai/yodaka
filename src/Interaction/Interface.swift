@@ -15,6 +15,7 @@ package final class InteractionSession {
     var target: NSScreen?
     var scrolling: ScrollSession?
     var lastScroll: ContinuousClock.Instant?
+    var lastHintScroll: ContinuousClock.Instant?
     let finder = TargetFinder(firstBatchSize:HintLabels.alphabet.count + 1)
     var scan: Task<Void,Never>?
     var hintScope: HintScope?
@@ -65,6 +66,11 @@ package final class InteractionSession {
             switchedAt = .now
         case .input(let event):
             if ScrollSession.owns(event) { return }
+            if event.type == .scrollWheel, panel.isVisible, canvas.hintMode, !selecting,
+               canvas.grid.history.isEmpty, let target {
+                followScroll(event,on:target)
+                return
+            }
             if event.type == .smartMagnify || event.type == .magnify,
                let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
                let point = CGEvent(source:nil)?.location {

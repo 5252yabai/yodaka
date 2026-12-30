@@ -25,6 +25,7 @@ final class YodakaTests: XCTestCase {
         app.interaction.check()
         await app.checkSettingsSelection()
         try await checkSelectionAfterDisablingControl()
+        try await checkHintScroll()
         await app.checkTextAreaLinks()
     }
 }

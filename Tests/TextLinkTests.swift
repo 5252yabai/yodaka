@@ -44,6 +44,10 @@ func checkTextLinks() {
     let source = AXUIElementCreateApplication(700000)
     let inline = TextLinks(element:source,items:positioned)
     precondition(inline.hints.map(\.textLink) == positioned)
+    var scrolled = positioned[0]
+    scrolled.frame = scrolled.frame?.offsetBy(dx:0,dy:40)
+    let moved = TextLinks(element:source,items:[scrolled]).hints
+    precondition(moved[0].identity == inline.hints[0].identity && moved[0].frame != inline.hints[0].frame)
     precondition(TextLinks(element:source,items:matches).hints.isEmpty)
     print("URL extraction, UTF-16, visible text labels and ambiguous positions OK")
 }

@@ -310,8 +310,7 @@ extension Hint {
 
     // Ask Chromium for a short list of visible controls without walking the window first.
     private static func webPreview(_ scope: WindowScope, frame: CGRect?, pinched: Set<CFHashCode>) -> WebPreview? {
-        guard let rect = frame?.intersection(scope.screen), !rect.isEmpty,
-              AX.isChromiumBrowser(pid:scope.pid) else { return nil }
+        guard let rect = frame?.intersection(scope.screen), !rect.isEmpty else { return nil }
         let app = AXUIElementCreateApplication(scope.pid)
         AXUIElementSetMessagingTimeout(app,0.12)
         var cursor: AXUIElement?
@@ -362,6 +361,83 @@ extension Hint {
         return false
     }
 
+    private static func enabledFrame(_ fields: [AnyObject]) -> CGRect? {
+        guard fields.count >= 3, fields[0] as? Bool == true,
+              CFGetTypeID(fields[1]) == AXValueGetTypeID(), CFGetTypeID(fields[2]) == AXValueGetTypeID() else { return nil }
+        var origin = CGPoint.zero, size = CGSize.zero
+        guard AXValueGetValue(fields[1] as! AXValue,.cgPoint,&origin),
+              AXValueGetValue(fields[2] as! AXValue,.cgSize,&size),
+              size.width > 0, size.height > 0 else { return nil }
+        return CGRect(origin:origin,size:size)
+    }
+
+    // Follow the elements already on screen without walking the tree on every wheel event.
+    static func reposition(_ hints: [Hint], in scope: WindowScope, at point: CGPoint?, isolation: isolated (any Actor)?) -> [Hint]? {
+        guard !Task.isCancelled, scope.isCurrent() else { return nil }
+        let screen = scope.screen
+        // A hit test asks Chromium's renderer for fresh geometry. AXPosition
+        // alone can keep returning the same snapshot for half a second.
+        if let point {
+            let app = AXUIElementCreateApplication(scope.pid)
+            AXUIElementSetMessagingTimeout(app,0.1)
+            var hit: AXUIElement?
+            _ = AXUIElementCopyElementAtPosition(app,Float(point.x+screen.minX),Float(point.y+screen.minY),&hit)
+        }
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system,0.1)
+        let keys = [kAXEnabledAttribute,kAXPositionAttribute,kAXSizeAttribute] as CFArray
+        var visible = [Hint]()
+        for var hint in hints {
+            guard !Task.isCancelled else { return nil }
+            // Pixel-verified positions need a fresh capture after motion stops.
+            guard hint.proof == nil else { continue }
+            if let link = hint.textLink {
+                guard link.signature == nil, let clip = AX.bounds(hint.element),
+                      let item = TextLinks.resolve([link],clip:clip.intersection(screen),screen:screen,
+                          bounds:{ rangeBounds(hint.element,$0) }).first, let frame = item.frame else { continue }
+                hint.frame = frame
+                hint.textLink = item
+            } else {
+                var values: CFArray?
+                guard AXUIElementCopyMultipleAttributeValues(hint.element,keys,[],&values) == .success,
+                      let fields = values as? [AnyObject], var frame = enabledFrame(fields) else { continue }
+                if hint.webRole == "AXRow" { frame.size.height = min(frame.height,hint.frame.height) }
+                if hint.webArea != nil && (frame.width < 2 || frame.height < 2) { continue }
+                let point = CGPoint(x:frame.midX,y:frame.midY)
+                guard screen.contains(point) else { continue }
+                // Native scroll views can report full frames for clipped children.
+                if hint.webArea == nil && hint.hitTest(at:point,using:system) != .match { continue }
+                hint.frame = frame.offsetBy(dx:-screen.minX,dy:-screen.minY)
+            }
+            visible.append(hint)
+        }
+        return visible
+    }
+
+    // Chromium's first hit can be the button behind a sticky header. Keep the
+    // probe at the same point until the renderer has had a chance to answer.
+    static func checkOverlaps(_ hints: [Hint], in scope: WindowScope, isolation: isolated (any Actor)?) async -> [Hint] {
+        let web = hints.filter { $0.webRole != nil }
+        guard web.count > 1 else { return hints }
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system,0.1)
+        var visible = [Hint]()
+        for hint in hints {
+            guard !Task.isCancelled else { return [] }
+            if hint.webRole != nil, web.contains(where:{ other in
+                !hint.frame.intersection(other.frame).isEmpty && hint.element != other.element &&
+                (hint.frame == other.frame || (!hint.frame.contains(other.frame) && !other.frame.contains(hint.frame)))
+            }) {
+                let point = CGPoint(x:hint.center.x+scope.screen.minX,y:hint.center.y+scope.screen.minY)
+                _ = hint.hitTest(at:point,using:system)
+                do { try await Task.sleep(for:.milliseconds(3)) } catch { return [] }
+                guard hint.hitTest(at:point,using:system) == .match else { continue }
+            }
+            visible.append(hint)
+        }
+        return visible
+    }
+
     static func scan(_ scope: WindowScope, firstBatchSize: Int, pinched: Set<CFHashCode> = [], preview: @MainActor ([Hint]) -> Void) async -> HintScan? {
         await scan(scope,firstBatchSize:firstBatchSize,pinched:pinched,isolation:scope.axIsolation,preview:preview)
     }
@@ -378,7 +454,12 @@ extension Hint {
         let attributes = keys as CFArray
         let buttonAttributes = (keys + [kAXParentAttribute]) as CFArray
         var tabBars = TabBarLookup()
-        let priority = webPreview(scope,frame:initialFrame,pinched:pinched)
+        let chromium = AX.isChromiumBrowser(pid:scope.pid)
+        let priority = chromium ? webPreview(scope,frame:initialFrame,pinched:pinched) : nil
+        var viewports = [AXUIElement:CGRect]()
+        if let priority, let rect = priority.viewport {
+            viewports[priority.area] = rect.offsetBy(dx:-screen.minX,dy:-screen.minY)
+        }
         var viewportToSample: CGRect?
         let found = await collect(scope,firstBatchSize:firstBatchSize,priority:priority,isolation:isolation,inspect:{ e, webArea, tree in
             let (role,children) = AX.node(e)
@@ -394,6 +475,9 @@ extension Hint {
             if enteringPage {
                 zoomed[e] = zoomPage(e,pinched:pinched.contains(CFHash(e)))
                 if priority?.area == e, zoomed[e] == nil { viewportToSample = priority?.viewport }
+                if chromium, viewports[e] == nil, zoomed[e] == nil, let rect = AX.bounds(e) {
+                    viewports[e] = rect.offsetBy(dx:-screen.minX,dy:-screen.minY)
+                }
             }
             let area = enteringPage ? e : webArea
             if let rect = viewportToSample, children.count >= sampleThreshold, let area, priority?.area == area {
@@ -419,13 +503,9 @@ extension Hint {
             if !button || AXUIElementCopyMultipleAttributeValues(e,buttonAttributes,[],&values) != .success {
                 guard AXUIElementCopyMultipleAttributeValues(e,attributes,[],&values) == .success else { return nil }
             }
-            guard let fields = values as? [AnyObject], fields.count >= 7, fields[0] as? Bool == true,
-                  CFGetTypeID(fields[1]) == AXValueGetTypeID(), CFGetTypeID(fields[2]) == AXValueGetTypeID() else { return nil }
-            var origin = CGPoint.zero, size = CGSize.zero
-            guard AXValueGetValue(fields[1] as! AXValue,.cgPoint,&origin),
-                  AXValueGetValue(fields[2] as! AXValue,.cgSize,&size),
-                  size.width > 0, size.height > 0 else { return nil }
-            var frame = CGRect(origin:origin,size:size)
+            guard let fields = values as? [AnyObject], fields.count >= 7,
+                  var frame = enabledFrame(fields) else { return nil }
+            var size = CGSize.zero
             // Expanded tree items include every descendant. Aim only at the header.
             if semantic && role == "AXRow", let header = children.first,
                let value = AX.attribute(header,kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID(),
@@ -457,7 +537,7 @@ extension Hint {
             return Hint(element:e,frame:frame.offsetBy(dx:-screen.minX,dy:-screen.minY),title:title,
                         webRole:semantic ? role : nil,native:native,isTab:tab,isPressGroup:role == kAXGroupRole,isLocal:scope.pid == getpid(),
                         tabBar:tabBar,
-                        webArea:webArea,identifier:fields[6] as? String)
+                        webArea:webArea,webViewport:webArea.flatMap { viewports[$0] },identifier:fields[6] as? String)
         },probe:{ hint in
             let point = CGPoint(x:hint.center.x+screen.minX,y:hint.center.y+screen.minY)
             return hint.hitTest(at:point,using:system)

@@ -6,12 +6,17 @@ struct HintLayout {
     let guide: CGRect
 
     static func guideFrame(in bounds: CGRect, size: CGSize, avoiding point: CGPoint? = nil,
-                           targets: [CGRect] = [], compactWidth: CGFloat? = nil) -> CGRect {
+                           targets: [CGRect] = [], compactWidth: CGFloat? = nil, keeping anchor: CGRect? = nil) -> CGRect {
         let inset = bounds.insetBy(dx:16,dy:16)
         let center = CGRect(x:(inset.midX-size.width/2).rounded(),y:inset.maxY-size.height,
                             width:size.width,height:size.height)
         if let point, center.insetBy(dx:-16,dy:-16).contains(point) {
             return center.offsetBy(dx:0,dy:bounds.minY+40-center.minY)
+        }
+        if let anchor {
+            if anchor.minX == inset.minX { return center.offsetBy(dx:inset.minX-center.minX,dy:0) }
+            if anchor.maxX == inset.maxX { return center.offsetBy(dx:inset.maxX-center.maxX,dy:0) }
+            return center
         }
         guard !targets.isEmpty else { return center }
         // Choose an anchor once from the compact footprint. Expanding help
@@ -29,12 +34,13 @@ struct HintLayout {
         return position(best,size.width)
     }
 
-    init(_ hints: [Hint], bounds: CGRect, guideSize: CGSize, twoKeys: Bool = false, compactWidth: CGFloat? = nil) {
+    init(_ hints: [Hint], bounds: CGRect, guideSize: CGSize, twoKeys: Bool = false, compactWidth: CGFloat? = nil,
+         pinnedGuide: CGRect? = nil) {
         // Code order stays fixed when more controls arrive above the first batch.
         let order = hints.indices.sorted { hints[$0].frame.minY < hints[$1].frame.minY }
         let frames = order.map { hints[$0].frame }
         let safe = bounds.insetBy(dx:3,dy:3)
-        let bar = Self.guideFrame(in:bounds,size:guideSize,targets:frames,compactWidth:compactWidth)
+        let bar = Self.guideFrame(in:bounds,size:guideSize,targets:frames,compactWidth:compactWidth,keeping:pinnedGuide)
         guide = bar
         var taken = [bar]
         var boxes = Array(repeating:CGRect.zero,count:hints.count)

@@ -1,4 +1,5 @@
 import AppKit
+import DisplayClock
 import Keyboard
 import Scrolling
 import Targeting
@@ -15,6 +16,8 @@ func screenBounds(_ screen: NSScreen) -> CGRect {
 extension InteractionSession {
     func cancelSelection() {
         selecting = false
+        lastHintScroll = nil
+        canvas.webScroll = nil
         scan?.cancel()
         scan = nil
         hintScope = nil
@@ -58,14 +61,60 @@ extension InteractionSession {
                 try? await ContinuousClock().sleep(until:lastScroll + .milliseconds(180))
                 guard !Task.isCancelled else { return }
             }
-            await finder.search(pid:pid,screen:frame,mode:hints ? .hints : .grid,switchedAt:switchedAt) { [weak self] update in
-                guard let self, self.panel.isVisible else { return }
-                self.receive(update, hints:hints)
-            }
+            await search(pid:pid,frame:frame,hints:hints)
         }
     }
 
-    private func receive(_ update: TargetFinder.Update, hints: Bool) {
+    func followScroll(_ event: NSEvent, on screen: NSScreen) {
+        let tracking = lastHintScroll != nil
+        if !tracking, let point = event.cgEvent?.location {
+            let frame = screenBounds(screen)
+            canvas.beginWebScroll(at:CGPoint(x:point.x-frame.minX,y:point.y-frame.minY))
+        }
+        canvas.webScroll?.scroll(event)
+        lastHintScroll = .now
+        guard !tracking else { return }
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { dismiss(); return }
+        scan?.cancel()
+        finder.invalidate()
+        canvas.loading = true
+        let original = Array(canvas.hints.prefix(HintLabels.limit))
+        scan = Task { @MainActor [self] in
+            defer { if !Task.isCancelled { scan = nil } }
+            await trackPositions(original,on:screen)
+            guard !Task.isCancelled else { return }
+            lastHintScroll = nil
+            await search(pid:pid,frame:screenBounds(screen),hints:true)
+        }
+    }
+
+    private func trackPositions(_ original: [Hint], on screen: NSScreen) async {
+        let frames = DisplayFrames(screen:screen)
+        defer { frames.stop() }
+        var nextCheck = ContinuousClock.now
+        for await _ in frames.ticks {
+            guard !Task.isCancelled else { return }
+            guard ContinuousClock.now >= nextCheck else { continue }
+            if let hintScope, !original.isEmpty {
+                let moved = await hintScope.reposition(original,at:canvas.webScroll?.point)
+                guard !Task.isCancelled else { return }
+                guard let moved else { dismiss(); return }
+                canvas.reposition(moved,in:hintScope)
+            }
+            guard let lastHintScroll, ContinuousClock.now - lastHintScroll < .milliseconds(180) else { return }
+            if canvas.webScroll != nil { nextCheck = .now + .milliseconds(16) }
+        }
+    }
+
+    private func search(pid: pid_t, frame: CGRect, hints: Bool) async {
+        let previous = hintScope
+        await finder.search(pid:pid,screen:frame,mode:hints ? .hints : .grid,switchedAt:switchedAt,refreshing:previous) { [weak self] update in
+            guard let self, !Task.isCancelled, self.panel.isVisible else { return }
+            self.receive(update,hints:hints,refreshing:previous != nil)
+        }
+    }
+
+    private func receive(_ update: TargetFinder.Update, hints: Bool, refreshing: Bool) {
         switch update {
         case .changed:
             dismiss()
@@ -77,26 +126,28 @@ extension InteractionSession {
             hintScope = scope
             canvas.present(batch,in:scope,preview:true)
         case .ready(let batch, let scope, let notice):
+            canvas.webScroll = nil
             canvas.loading = false
             hintScope = scope
             switch notice {
             case .zoomUnsupported: canvas.notice = "확대된 본문은 macOS 14 이상에서 지원합니다"
             case .captureRequired: canvas.notice = "확대된 본문은 yodaka 화면 기록 허용 필요"
             case .zoomUnverified: canvas.notice = "확대 위치 확인 불가 · 격자 \(shortcut(.grid))"
-            case nil: break
+            case nil: if refreshing { canvas.notice = "" }
             }
             if hints {
                 canvas.present(batch,in:scope)
             } else {
                 canvas.hints = batch
             }
-            if canvas.hintMode && canvas.choices.isEmpty {
+            if canvas.hintMode && canvas.choices.isEmpty && !refreshing {
                 fallback(canvas.notice.isEmpty ? "격자로 선택하세요" : canvas.notice)
             }
         }
     }
 
     func fallback(_ reason: String) {
+        canvas.webScroll = nil
         scan?.cancel()
         scan = nil
         canvas.hints.removeAll { $0.isTextTarget }
@@ -178,6 +229,7 @@ extension InteractionSession {
         guard !selecting else { return }
         let point = quartzPoint(hint?.center ?? canvas.grid.center,screen:screen)
         finder.invalidate()
+        lastHintScroll = nil
         scan?.cancel()
         canvas.loading = false
         if let previewSelection {
@@ -193,13 +245,21 @@ extension InteractionSession {
         selecting = true
         let action: HintScope.Action = moveOnly ? .move : right ? .rightClick : double ? .doubleClick : .click
         scan = Task { @MainActor [self] in
-            let result = await scope.select(hint,action:action)
+            let confirmed: Hint?
+            if let motion = canvas.webScroll, motion.isPending(hint) {
+                confirmed = await motion.confirm(hint,in:scope)
+            } else {
+                confirmed = hint
+            }
+            guard !Task.isCancelled else { return }
+            let result = if let confirmed { await scope.select(confirmed,action:action) } else { HintScope.Result.changed }
             guard !Task.isCancelled else { return }
             selecting = false
             scan = nil
             switch result {
             case .handled: dismiss()
-            case .pointer: sendPointer(point,moveOnly:moveOnly,right:right,double:double)
+            case .pointer:
+                if let confirmed { sendPointer(quartzPoint(confirmed.center,screen:screen),moveOnly:moveOnly,right:right,double:double) }
             case .changed:
                 canvas.hints = []
                 let reason = hint.isTextTarget ? "화면 내용이 변경됐습니다" : "대상이 변경되어 중단했습니다"

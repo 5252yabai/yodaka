@@ -26,6 +26,10 @@ import Interaction
             name:NSWorkspace.didActivateApplicationNotification,object:nil)
         NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(applicationSwitched(_:)),
             name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
+        NSEvent.addLocalMonitorForEvents(matching:.scrollWheel) { [weak self] event in
+            self?.interaction.interrupt(.input(event))
+            return event
+        }
         NSEvent.addGlobalMonitorForEvents(matching:[.flagsChanged,.scrollWheel,.magnify,.smartMagnify,.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] event in
             guard let self else { return }
             if event.type == .flagsChanged {

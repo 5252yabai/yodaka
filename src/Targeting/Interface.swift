@@ -13,6 +13,7 @@ package struct Hint {
     var isLocal = false
     var tabBar: AXUIElement?
     var webArea: AXUIElement?
+    package internal(set) var webViewport: CGRect?
     var identifier: String?
     var proof: ZoomProof?
     var textLink: TextLink?
@@ -39,6 +40,10 @@ package struct HintScope: Equatable {
 
     package enum Action { case click, move, rightClick, doubleClick }
     package enum Result { case handled, pointer, changed, failed }
+
+    package func reposition(_ hints: [Hint], at point: CGPoint? = nil) async -> [Hint]? {
+        await Hint.reposition(hints,in:window,at:point,isolation:window.axIsolation)
+    }
 
     @MainActor
     package func select(_ hint: Hint, action: Action) async -> Result {
@@ -93,7 +98,7 @@ package final class TargetFinder {
 
     /// Grid searches never read text links or capture the screen.
     package func search(pid: pid_t, screen: CGRect, mode: Mode, switchedAt: ContinuousClock.Instant?,
-                        update: @escaping (Update) -> Void) async {
+                        refreshing previous: HintScope? = nil, update: @escaping (Update) -> Void) async {
         guard !Task.isCancelled else { return }
         preload?.cancel()
         guard let scope = await WindowScope.current(pid:pid,screen:screen) else {
@@ -103,6 +108,7 @@ package final class TargetFinder {
             return
         }
         guard !Task.isCancelled else { return }
+        if let previous, previous.window != scope { update(.changed); return }
         if pid == getpid() { invalidate() }
         if mode == .hints, await AX.prepareWeb(in:scope) {
             guard !Task.isCancelled else { return }
@@ -110,6 +116,6 @@ package final class TargetFinder {
             invalidate()
         }
         guard !Task.isCancelled else { return }
-        await collect(scope,mode:mode,switchedAt:switchedAt,update:update)
+        await collect(scope,mode:mode,switchedAt:switchedAt,refreshing:previous != nil,update:update)
     }
 }

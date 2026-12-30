@@ -184,7 +184,8 @@ struct TextLinks {
         items.compactMap { item in
             guard let frame = item.frame else { return nil }
             // Label history may outlive the overlay. Keep the URL out of it.
-            let identity = "text/\(item.target.hashValue)/\(item.range.location)/\(frame.minY)/\(frame.minX)"
+            let location = item.isPreview ? "\(frame.minY)/\(frame.minX)" : "\(item.range.location)"
+            let identity = "text/\(item.target.hashValue)/\(location)"
             return Hint(element:element,frame:frame,title:"",identifier:identity,textLink:item)
         }
     }
